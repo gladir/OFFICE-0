@@ -22,7 +22,7 @@ Aperçu du clone de 3D-CALC + :
 	</tr>
 </table>
 
-Aperçu du clone d'Accès :
+Aperçu d'Accès :
 
 <img width="638" height="475" alt="image" src="https://github.com/user-attachments/assets/975ff2d1-e9ec-4966-b614-393b2c3a2f1d" />
 
