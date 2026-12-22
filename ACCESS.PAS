@@ -919,7 +919,7 @@ Begin
 
  AddMenuItem(9, 'Rubriques d''aide',         'F1',       False, ACT_HELP_TOPIC);
  AddMenuItem(9, '',                          '',         True,  0);
- AddMenuItem(9, 'A propos de Access...',     '',         False, ACT_HELP_ABOUT);
+ AddMenuItem(9, 'A propos de Acc'+#138+'s...',  '',         False, ACT_HELP_ABOUT);
 
  If RibbonMode Then Begin
   Menus[2].Caption:='Accueil';Menus[4].Caption:='Creer';Menus[6].Caption:='Donnees';
@@ -4651,7 +4651,7 @@ Begin
  FillBox(X1 + 4, Y1 + 4, X2 - 4, Y1 + 50, CLR_BLUE);
  SetColor(CLR_WHITE);
  SetTextStyle(DefaultFont, HorizDir, 2);
- OutTextXY(X1 + 24, Y1 + 14, 'Office-0  Access');
+ OutTextXY(X1 + 24, Y1 + 14, 'Office-0  Acc'+#138+'s');
  SetTextStyle(DefaultFont, HorizDir, 1);
  SetColor(CLR_YELLOW);
  OutTextXY(X1 + 24, Y1 + 40, 'Systeme de gestion de bases de donnees');
@@ -4690,14 +4690,14 @@ Procedure ActionAbout;
 Var X1, Y1, X2, Y2: Integer; K: Char;
 Begin
  X1 := 110; Y1 := 90; X2 := 530; Y2 := 390;
- DlgFrame(X1, Y1, X2, Y2, 'A propos de Office-0 Access');
+ DlgFrame(X1, Y1, X2, Y2, 'A propos de Office-0 Acc'+#138+'s');
  HideMouse;
  { Logo }
  DrawAccessLogo(X1 + 60, Y1 + 90, 20);
  { Texte }
  SetColor(CLR_BLACK);
  SetTextStyle(DefaultFont, HorizDir, 2);
- OutTextXY(X1 + 140, Y1 + 28, 'Office-0  Access');
+ OutTextXY(X1 + 140, Y1 + 28, 'Office-0  Acc'+#138+'s');
  SetTextStyle(DefaultFont, HorizDir, 1);
  SetColor(CLR_BLUE);
  OutTextXY(X1 + 140, Y1 + 58, 'Clone de Microsoft Access');
@@ -6251,7 +6251,7 @@ Begin
   MessageBox('Imprimer', 'Impossible de creer : ' + FName); Exit;
  End;
  WriteLn(F, '================================================================');
- WriteLn(F, 'Office-0 Access  -  Base : ', DB.Name);
+ WriteLn(F, 'Office-0 Acc'+#138+'s  -  Base : ', DB.Name);
  WriteLn(F, '================================================================');
  WriteLn(F);
  Case CurView Of
@@ -6762,7 +6762,7 @@ Begin
   MessageBox('Enregistrer', 'Impossible de creer : ' + FName); Exit;
  End;
  WriteLn(F, '-- Base de donnees : ', DB.Name);
- WriteLn(F, '-- Generee par ACCESS clone (Office-0)');
+ WriteLn(F, '-- Generee par Acc'+#138+'s (Office-0)');
  WriteLn(F);
  N := 0;
  For I := 1 To DB.TblCount Do Begin
@@ -7819,7 +7819,8 @@ Procedure ShowCommandLineHelp;
 Var HelpOutput: Text;
 Begin
  Assign(HelpOutput,'');Rewrite(HelpOutput);
- WriteLn(HelpOutput,'ACCESS - Gestionnaire graphique de bases de donnees en Pascal.');
+ WriteLn(HelpOutput,'ACCESS - Acc'+#138+'s, gestionnaire graphique de ' +
+         'bases de donnees en Pascal.');
  WriteLn(HelpOutput,'Utilisation : ACCESS [/CLASSICMENU | /RUBANMENU] [base] [/?]');
  WriteLn(HelpOutput);
  WriteLn(HelpOutput,'  /CLASSICMENU  Menus classiques, style Access 2003 (par defaut).');

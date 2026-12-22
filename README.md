@@ -22,7 +22,7 @@ Aperçu du clone de 3D-CALC + :
 	</tr>
 </table>
 
-Aperçu du clone d'Access :
+Aperçu du clone d'Accès :
 
 <img width="638" height="475" alt="image" src="https://github.com/user-attachments/assets/975ff2d1-e9ec-4966-b614-393b2c3a2f1d" />
 
@@ -135,7 +135,7 @@ Voici la liste des différents fichiers proposés dans OFFICE-0 :
     </tr>
     <tr>
       <td><b>ACCESS.PAS</b></td>
-      <td>Cette commande permet de lancer un clone de Access.</td>
+      <td>Cette commande permet de lancer un clone d'Accès.</td>
     </tr>
 	<tr>
 		<td><b>ACROBAT.PAS</b></td>
@@ -260,7 +260,7 @@ et la zone de texte s'adaptent a l'espace libere.
 Navigation : souris, F10 ou Alt+lettre, fleches, Tab/Maj+Tab, Entree et Echap.
 L'onglet Accueil reprend les commandes d'Edition (Alt+E).
 
-<h2>Menus d'Access</h2>
+<h2>Menus d'Accès</h2>
 
 ```bat
 ACCESS /?
