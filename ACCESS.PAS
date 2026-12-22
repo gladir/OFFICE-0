@@ -919,7 +919,7 @@ Begin
 
  AddMenuItem(9, 'Rubriques d''aide',         'F1',       False, ACT_HELP_TOPIC);
  AddMenuItem(9, '',                          '',         True,  0);
- AddMenuItem(9, 'A propos de Acc'+#138+'s...',  '',         False, ACT_HELP_ABOUT);
+ AddMenuItem(9, 'A propos de Acc'+#138+'s...', '', False, ACT_HELP_ABOUT);
 
  If RibbonMode Then Begin
   Menus[2].Caption:='Accueil';Menus[4].Caption:='Creer';Menus[6].Caption:='Donnees';
