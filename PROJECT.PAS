@@ -173,7 +173,7 @@ Const
  FLD_PERCENT = 9; FLD_WBS = 10; FLD_COST = 11; FLD_WORK = 12;
  FLD_PRIO = 13; FLD_NOTES = 14;
  FLD_TSLACK = 15; FLD_FSLACK = 16; FLD_ES = 17; FLD_EF = 18;
- FLD_LS = 19; FLD_LF = 20; FLD_CRIT = 21; FLD_CFP = 22;
+ FLD_LS = 19; FLD_LF = 20; FLD_CRIT = 21; FLD_CFP = 22; FLD_UFP = 23;
 
  ACT_NONE = 0;
  ACT_NEW = 1;     ACT_OPEN = 2;    ACT_SAVE = 3;    ACT_SAVEAS = 4;
@@ -214,6 +214,12 @@ Const
  ACT_COS_COL    = 308;
  ACT_COS_DEMO   = 309;
  ACT_COS_HELP   = 310;
+ ACT_FPA_EDIT   = 311;
+ ACT_FPA_RPT    = 312;
+ ACT_FPA_CMP    = 313;
+ ACT_FPA_EST    = 314;
+ ACT_FPA_GSC    = 315;
+ ACT_FPA_COL    = 316;
 
  ICO_NEW = 1; ICO_OPEN = 2; ICO_SAVE = 3; ICO_PRINT = 4;
  ICO_CUT = 5; ICO_COPY = 6; ICO_PASTE = 7;
@@ -1165,6 +1171,197 @@ End;
 
 { ---- Gestion des processus et des mouvements ---- }
 
+{ ---- Points de fonction IFPUG (FPA) : donnees et calcul ---- }
+
+Const
+ FPA_MAX = 300;
+ FK_EI = 1; FK_EO = 2; FK_EQ = 3; FK_ILF = 4; FK_EIF = 5;
+ FpaMat: Array[1..3, 1..3] Of Byte = ((1, 1, 2), (1, 2, 3), (2, 3, 3));
+ FpaW: Array[1..5, 1..3] Of Byte =
+  ((3, 4, 6), (4, 5, 7), (3, 4, 6), (7, 10, 15), (5, 7, 10));
+
+Type
+ TFpaItem = Record
+  Name   : String[40];
+  Kind   : Byte;
+  Det    : Integer;
+  Ref    : Integer;
+  TaskId : Word;
+  Auto   : Boolean;
+  Cplx   : Byte;
+  Pts    : Integer;
+ End;
+ TFpaArr  = Array[1..FPA_MAX] Of TFpaItem;
+ PFpaArr  = ^TFpaArr;
+
+Var
+ FpaItems  : PFpaArr;
+ FpaN      : Integer;
+ FpaGsc    : Array[1..14] Of Byte;
+ FpaHPF    : LongInt;        { heures par point, en dixiemes }
+ FpaUseAdj : Boolean;        { estimation sur les points ajustes }
+
+Procedure FpaClear;
+Var I: Integer;
+Begin
+ FpaN := 0; FpaHPF := 80; FpaUseAdj := False;
+ For I := 1 To 14 Do FpaGsc[I] := 3;
+End;
+
+Function FpaKindName(K: Byte): String;
+Begin
+ Case K Of
+  FK_EI: FpaKindName := 'EI';
+  FK_EO: FpaKindName := 'EO';
+  FK_EQ: FpaKindName := 'EQ';
+  FK_ILF: FpaKindName := 'ILF';
+  FK_EIF: FpaKindName := 'EIF';
+ Else FpaKindName := '?';
+ End;
+End;
+
+Function FpaKindLong(K: Byte): String;
+Begin
+ Case K Of
+  FK_EI: FpaKindLong := Tr('Entree externe|External input|Externe Eingabe');
+  FK_EO: FpaKindLong := Tr('Sortie externe|External output|Externe Ausgabe');
+  FK_EQ: FpaKindLong := Tr('Interrogation|External inquiry|Externe Abfrage');
+  FK_ILF: FpaKindLong := Tr('Fichier interne|Internal file|Interne Datei');
+  FK_EIF: FpaKindLong := Tr('Interface ext.|External interface|' +
+                            'Externe Schnittst.');
+ Else FpaKindLong := '?';
+ End;
+End;
+
+Function FpaCplxChar(C: Byte): Char;
+Begin
+ Case C Of
+  1: FpaCplxChar := 'L';
+  2: FpaCplxChar := 'A';
+  3: FpaCplxChar := 'H';
+ Else FpaCplxChar := '?';
+ End;
+End;
+
+{ Complexite (1 faible, 2 moyenne, 3 elevee) et points d'un composant }
+Procedure FpaCalcItem(I: Integer);
+Var Bd, Br, K: Integer;
+Begin
+ K := FpaItems^[I].Kind;
+ If (K < 1) Or (K > 5) Then Begin
+  FpaItems^[I].Cplx := 1; FpaItems^[I].Pts := 0; Exit;
+ End;
+ Case K Of
+  FK_EI: Begin
+          If FpaItems^[I].Det <= 4 Then Bd := 1
+          Else If FpaItems^[I].Det <= 15 Then Bd := 2 Else Bd := 3;
+          If FpaItems^[I].Ref <= 1 Then Br := 1
+          Else If FpaItems^[I].Ref = 2 Then Br := 2 Else Br := 3;
+         End;
+  FK_EO, FK_EQ: Begin
+          If FpaItems^[I].Det <= 5 Then Bd := 1
+          Else If FpaItems^[I].Det <= 19 Then Bd := 2 Else Bd := 3;
+          If FpaItems^[I].Ref <= 1 Then Br := 1
+          Else If FpaItems^[I].Ref <= 3 Then Br := 2 Else Br := 3;
+         End;
+ Else Begin
+          If FpaItems^[I].Det <= 19 Then Bd := 1
+          Else If FpaItems^[I].Det <= 50 Then Bd := 2 Else Bd := 3;
+          If FpaItems^[I].Ref <= 1 Then Br := 1
+          Else If FpaItems^[I].Ref <= 5 Then Br := 2 Else Br := 3;
+         End;
+ End;
+ FpaItems^[I].Cplx := FpaMat[Br, Bd];
+ FpaItems^[I].Pts := FpaW[K, FpaItems^[I].Cplx];
+End;
+
+Procedure FpaRecalc;
+Var I: Integer;
+Begin
+ For I := 1 To FpaN Do FpaCalcItem(I);
+End;
+
+Function FpaAdd(Const Nm: String; K: Byte; Det, Ref: Integer; Task: Word;
+                IsAuto: Boolean): Integer;
+Begin
+ FpaAdd := 0;
+ If FpaN >= FPA_MAX Then Exit;
+ Inc(FpaN);
+ FillChar(FpaItems^[FpaN], SizeOf(TFpaItem), 0);
+ FpaItems^[FpaN].Name := Copy(Nm, 1, 40);
+ FpaItems^[FpaN].Kind := K;
+ FpaItems^[FpaN].Det := Det;
+ FpaItems^[FpaN].Ref := Ref;
+ FpaItems^[FpaN].TaskId := Task;
+ FpaItems^[FpaN].Auto := IsAuto;
+ FpaCalcItem(FpaN);
+ FpaAdd := FpaN;
+End;
+
+Procedure FpaDel(I: Integer);
+Var J: Integer;
+Begin
+ If (I < 1) Or (I > FpaN) Then Exit;
+ For J := I To FpaN - 1 Do FpaItems^[J] := FpaItems^[J + 1];
+ Dec(FpaN);
+End;
+
+Procedure FpaDelAuto;
+Var I: Integer;
+Begin
+ I := FpaN;
+ While I >= 1 Do Begin
+  If FpaItems^[I].Auto Then FpaDel(I);
+  Dec(I);
+ End;
+End;
+
+Function FpaUfp: LongInt;
+Var I: Integer; N: LongInt;
+Begin
+ N := 0;
+ For I := 1 To FpaN Do N := N + FpaItems^[I].Pts;
+ FpaUfp := N;
+End;
+
+Function FpaGscSum: Integer;
+Var I, N: Integer;
+Begin
+ N := 0;
+ For I := 1 To 14 Do N := N + FpaGsc[I];
+ FpaGscSum := N;
+End;
+
+{ Facteur d'ajustement en centiemes : 65 + somme des 14 caracteristiques }
+Function FpaVaf: Integer;
+Begin
+ FpaVaf := 65 + FpaGscSum;
+End;
+
+{ Points ajustes en dixiemes }
+Function FpaAfpTenths: LongInt;
+Begin
+ FpaAfpTenths := (FpaUfp * FpaVaf) Div 10;
+End;
+
+Function FpaDirect(Id: Word): LongInt;
+Var I: Integer; N: LongInt;
+Begin
+ N := 0;
+ For I := 1 To FpaN Do
+  If FpaItems^[I].TaskId = Id Then N := N + FpaItems^[I].Pts;
+ FpaDirect := N;
+End;
+
+Function FpaVafStr: String;
+Var R: String;
+Begin
+ R := IntToStr(FpaVaf Mod 100);
+ If Length(R) < 2 Then R := '0' + R;
+ FpaVafStr := IntToStr(FpaVaf Div 100) + ',' + R;
+End;
+
+
 Procedure CosRecalc;
 Var I, P: Integer;
 Begin
@@ -1187,6 +1384,7 @@ End;
 
 Procedure CosClear;
 Begin
+ FpaClear;
  CosNProc := 0; CosNMove := 0; CosNReq := 0;
  CosHPC := 80; CosPurpose := ''; CosScope := '';
  CosMsgExit := True;
@@ -1291,6 +1489,8 @@ End;
 Procedure CosTaskInserted(Pos: Integer);
 Var I: Integer;
 Begin
+ For I := 1 To FpaN Do
+  If FpaItems^[I].TaskId >= Pos Then Inc(FpaItems^[I].TaskId);
  For I := 1 To CosNProc Do
   If CosProcs^[I].TaskId >= Pos Then Inc(CosProcs^[I].TaskId);
  For I := 1 To CosNReq Do
@@ -1300,6 +1500,10 @@ End;
 Procedure CosTaskRemoved(Idx: Integer);
 Var I: Integer;
 Begin
+ For I := 1 To FpaN Do Begin
+  If FpaItems^[I].TaskId = Idx Then FpaItems^[I].TaskId := 0
+  Else If FpaItems^[I].TaskId > Idx Then Dec(FpaItems^[I].TaskId);
+ End;
  For I := 1 To CosNProc Do Begin
   If CosProcs^[I].TaskId = Idx Then CosProcs^[I].TaskId := 0
   Else If CosProcs^[I].TaskId > Idx Then Dec(CosProcs^[I].TaskId);
@@ -1313,6 +1517,9 @@ End;
 Procedure CosTaskSwapped(A, B: Integer);
 Var I: Integer;
 Begin
+ For I := 1 To FpaN Do
+  If FpaItems^[I].TaskId = A Then FpaItems^[I].TaskId := B
+  Else If FpaItems^[I].TaskId = B Then FpaItems^[I].TaskId := A;
  For I := 1 To CosNProc Do
   If CosProcs^[I].TaskId = A Then CosProcs^[I].TaskId := B
   Else If CosProcs^[I].TaskId = B Then CosProcs^[I].TaskId := A;
@@ -2063,7 +2270,7 @@ Procedure CosSave(Const FName: String);
 Var F: Text; Nm: String; I: Integer;
 Begin
  Nm := CosSideName(FName);
- If (CosNProc = 0) And (CosNReq = 0) Then
+ If (CosNProc = 0) And (CosNReq = 0) And (FpaN = 0) Then
   If Not CosFileExists(Nm) Then Exit;
  Assign(F, Nm);
  {$I-} Rewrite(F); {$I+}
@@ -2082,6 +2289,15 @@ Begin
  For I := 1 To CosNMove Do
   WriteLn(F, 'M', #9, CosMoves^[I].Proc, #9, CosMoves^[I].Kind, #9,
           CosMoves^[I].Chg, #9, CosClean(CosMoves^[I].Obj));
+ WriteLn(F, 'G', #9, FpaHPF, #9, Ord(FpaUseAdj), #9, FpaGsc[1], #9,
+         FpaGsc[2], #9, FpaGsc[3], #9, FpaGsc[4], #9, FpaGsc[5], #9,
+         FpaGsc[6], #9, FpaGsc[7], #9, FpaGsc[8], #9, FpaGsc[9], #9,
+         FpaGsc[10], #9, FpaGsc[11], #9, FpaGsc[12], #9, FpaGsc[13], #9,
+         FpaGsc[14]);
+ For I := 1 To FpaN Do
+  WriteLn(F, 'F', #9, CosClean(FpaItems^[I].Name), #9, FpaItems^[I].Kind,
+          #9, FpaItems^[I].Det, #9, FpaItems^[I].Ref, #9,
+          FpaItems^[I].TaskId, #9, Ord(FpaItems^[I].Auto));
  Close(F);
 End;
 
@@ -2122,6 +2338,15 @@ Begin
           CosProcs^[P].FUser := Copy(CosField(L, 4), 1, 28);
          End;
         End;
+   'G': Begin
+         FpaHPF := StrToIntDef(CosField(L, 1), 80);
+         FpaUseAdj := CosField(L, 2) = '1';
+         For K := 1 To 14 Do
+          FpaGsc[K] := StrToIntDef(CosField(L, 2 + K), 3) And 7;
+        End;
+   'F': FpaAdd(CosField(L, 1), StrToIntDef(CosField(L, 2), 1),
+               StrToIntDef(CosField(L, 3), 0), StrToIntDef(CosField(L, 4), 0),
+               StrToIntDef(CosField(L, 5), 0), CosField(L, 6) = '1');
    'M': Begin
          K := StrToIntDef(CosField(L, 2), 0);
          CosAddMove(StrToIntDef(CosField(L, 1), 0), K,
@@ -2140,6 +2365,8 @@ Begin
  GetMem(CosMoves, SizeOf(TCosMoveArr));
  GetMem(CosReqs, SizeOf(TCosReqArr));
  GetMem(CosDict, SizeOf(TCosDictArr));
+ GetMem(FpaItems, SizeOf(TFpaArr));
+ FillChar(FpaItems^, SizeOf(TFpaArr), 0);
  FillChar(CosProcs^, SizeOf(TCosProcArr), 0);
  FillChar(CosMoves^, SizeOf(TCosMoveArr), 0);
  FillChar(CosReqs^, SizeOf(TCosReqArr), 0);
@@ -2743,6 +2970,23 @@ Begin
  Inc(ColCount); Cols[ColCount].Title := '%';     Cols[ColCount].Width :=  28; Cols[ColCount].Field := FLD_PERCENT;
 End;
 
+Function FpaTaskPts(T: PTask): LongInt;
+Var I: Integer; N: LongInt; U: PTask; Go: Boolean;
+Begin
+ FpaTaskPts := 0;
+ If (T = Nil) Or (FpaN = 0) Then Exit;
+ N := FpaDirect(T^.Id);
+ If T^.IsSummary Then Begin
+  I := T^.Id + 1; Go := True;
+  While Go And (I <= Project.TaskCount) Do Begin
+   U := Project.Tasks[I];
+   If (U = Nil) Or (U^.OutlineLv <= T^.OutlineLv) Then Go := False
+   Else Begin N := N + FpaDirect(U^.Id); Inc(I); End;
+  End;
+ End;
+ FpaTaskPts := N;
+End;
+
 Function CosTaskCFP(T: PTask): LongInt;
 Var I: Integer; N: LongInt; U: PTask; Go: Boolean;
 Begin
@@ -2805,6 +3049,11 @@ Begin
   FLD_CRIT:    If T^.Critical Then S := 'Oui' Else S := 'Non';
   FLD_CFP:     Begin
    V := CosTaskCFP(T);
+   If (V > 0) And (T^.IsSummary Or Not T^.IsMilestone) Then
+    S := IntToStr(V);
+  End;
+  FLD_UFP:     Begin
+   V := FpaTaskPts(T);
    If (V > 0) And (T^.IsSummary Or Not T^.IsMilestone) Then
     S := IntToStr(V);
   End;
@@ -2998,6 +3247,33 @@ Begin
  AddMenuItem(MenuCount,
    Tr('Colonne CFP|CFP column|CFP-Spalte|Columna CFP|Colonna CFP'),
    '', False, ACT_COS_COL);
+
+ AddMenuItem(MenuCount, '-', '', True, 0);
+ AddMenuItem(MenuCount,
+   Tr('Points de fonction IFPUG...|IFPUG function points...|' +
+     'IFPUG-Funktionspunkte...|Puntos de funcion IFPUG...|' +
+     'Function point IFPUG...'),
+   '', False, ACT_FPA_EDIT);
+ AddMenuItem(MenuCount,
+   Tr('Rapport IFPUG (UFP/AFP)|IFPUG report (UFP/AFP)|' +
+     'IFPUG-Bericht (UFP/AFP)|Informe IFPUG|Rapporto IFPUG'),
+   '', False, ACT_FPA_RPT);
+ AddMenuItem(MenuCount,
+   Tr('Comparaison CFP / UFP|CFP / UFP comparison|CFP / UFP Vergleich|' +
+     'Comparacion CFP / UFP|Confronto CFP / UFP'),
+   '', False, ACT_FPA_CMP);
+ AddMenuItem(MenuCount,
+   Tr('Facteur d''ajustement (GSC)...|Adjustment factor (GSC)...|' +
+     'Bewertungsfaktor (GSC)...|Factor de ajuste...|' +
+     'Fattore di aggiustamento...'),
+   '', False, ACT_FPA_GSC);
+ AddMenuItem(MenuCount,
+   Tr('Estimation IFPUG...|IFPUG estimate...|IFPUG-Schaetzung...|' +
+     'Estimacion IFPUG...|Stima IFPUG...'),
+   '', False, ACT_FPA_EST);
+ AddMenuItem(MenuCount,
+   Tr('Colonne UFP|UFP column|UFP-Spalte|Columna UFP|Colonna UFP'),
+   '', False, ACT_FPA_COL);
  AddMenuItem(MenuCount, '-', '', True, 0);
  AddMenuItem(MenuCount,
    Tr('Exemple COSMIC...|COSMIC sample...|COSMIC-Beispiel...|' +
@@ -3249,7 +3525,7 @@ Begin
   ACT_VIEW_RES,ACT_VIEW_USAGE,ACT_VIEW_CAL,ACT_PROJ_INFO,ACT_PROPS,ACT_CUT,ACT_COPY,ACT_PASTE,ACT_TASKINFO,ACT_RES_SHEET,ACT_TOOL_BASE,
   ACT_TOOL_LEVEL,ACT_TOOL_TRACK,ACT_INS_PIC,ACT_PRINT,ACT_REPORTS,ACT_RPT_SUM,ACT_RPT_TASKS,ACT_RPT_CRIT,
   ACT_RPT_RES,ACT_RPT_COST,ACT_RPT_MS,ACT_HELP_TOPIC,ACT_HELP_TUTOR,
-  ACT_COS_EDIT..ACT_COS_HELP:
+  ACT_COS_EDIT..ACT_FPA_COL:
    RibbonActionEnabled:=True;
  End;
 End;
@@ -10023,6 +10299,7 @@ Begin
   FLD_LF:     Begin Title := 'Fin tard'; W := 56; End;
   FLD_CRIT:   Begin Title := 'Critique'; W := 52; End;
   FLD_CFP:    Begin Title := 'CFP'; W := 40; End;
+  FLD_UFP:    Begin Title := 'UFP'; W := 40; End;
  Else Title := '?';
  End;
 End;
@@ -10238,9 +10515,12 @@ End;
 Procedure CosRptHeader(Const Title: String);
 Begin
  GenReportHeader(Title);
- RptAdd('  Methode : COSMIC (ISO/IEC 19761)   1 CFP = 1 ' +
-        Tr('mouvement de donnees|data movement|Datenbewegung|' +
-           'movimiento de datos|movimento di dati'));
+ If (Pos('IFPUG', Title) > 0) And (Pos('COSMIC', Title) = 0) Then
+  RptAdd('  Methode : IFPUG (ISO/IEC 20926)   UFP / AFP')
+ Else
+  RptAdd('  Methode : COSMIC (ISO/IEC 19761)   1 CFP = 1 ' +
+         Tr('mouvement de donnees|data movement|Datenbewegung|' +
+            'movimiento de datos|movimento di dati'));
  If CosPurpose <> '' Then
   RptAdd('  ' + Tr('But|Purpose|Zweck|Proposito|Scopo') + ' : ' + CosPurpose);
  If CosScope <> '' Then
@@ -10501,8 +10781,759 @@ Begin
  RptAdd('   6. ' + Tr('Colonne CFP dans la grille, rapports, changements|' +
         'CFP column in the grid, reports, size of change'));
  RptAdd('');
+ RptAdd('');
+ CosWrap('  ', Tr('Points de fonction IFPUG : le menu propose aussi les ' +
+  'composants EI, EO, EQ, ILF et EIF avec leur complexite (faible, ' +
+  'moyenne, elevee), le facteur d''ajustement (14 GSC), les UFP et AFP, ' +
+  'une derivation a partir des processus COSMIC, une estimation et un ' +
+  'rapport de comparaison CFP / UFP.|IFPUG function points: the menu ' +
+  'also offers EI, EO, EQ, ILF and EIF components with their complexity ' +
+  '(low, average, high), the value adjustment factor (14 GSC), UFP and ' +
+  'AFP, a derivation from COSMIC processes, an estimate and a CFP / UFP ' +
+  'comparison report.'), 70);
+ RptAdd('');
  RptAdd('  ' + Tr('Fichier compagnon : <projet>.COS|Companion file: ' +
         '<project>.COS'));
+End;
+
+{ ====================================================================== }
+{   Points de fonction IFPUG : derivation, rapports, dialogues           }
+{ ====================================================================== }
+
+{ Derive des composants IFPUG a partir des processus COSMIC (estimation) }
+Procedure FpaFromCosmic;
+Var P, I, J, K, NE, NX, NW, NR, Ftr, Det, NS, M: Integer; L: TCosIdx;
+    Seen: Array[1..60] Of String[30]; WrObj: Array[1..60] Of Boolean;
+    F, Nm: String; Rep: Boolean;
+
+ Function SeenIdx(Const O: String): Integer;
+ Var Q: Integer;
+ Begin
+  SeenIdx := 0;
+  For Q := 1 To NS Do If Seen[Q] = O Then SeenIdx := Q;
+ End;
+
+Begin
+ FpaDelAuto;
+ NS := 0;
+ For P := 1 To CosNProc Do Begin
+  K := CosMovesOf(P, L);
+  NE := 0; NX := 0; NW := 0; NR := 0; Ftr := 0;
+  For J := 1 To K Do Begin
+   M := L[J];
+   Case CosMoves^[M].Kind Of
+    CK_E: Inc(NE);
+    CK_X: Inc(NX);
+    CK_R: Inc(NR);
+    CK_W: Inc(NW);
+   End;
+  End;
+  { groupes de donnees lus ou ecrits par le processus }
+  For J := 1 To K Do Begin
+   M := L[J];
+   If (CosMoves^[M].Kind = CK_R) Or (CosMoves^[M].Kind = CK_W) Then Begin
+    F := CosLow(CosMoves^[M].Obj);
+    If (Length(F) > 3) And (F[Length(F)] = 's') Then Dec(F[0]);
+    If (F <> '?') And (F <> '') Then Begin
+     I := SeenIdx(F);
+     If I = 0 Then Begin
+      If NS < 60 Then Begin
+       Inc(NS); Seen[NS] := F; WrObj[NS] := False; I := NS;
+      End;
+     End;
+     If (I > 0) And (CosMoves^[M].Kind = CK_W) Then WrObj[I] := True;
+    End;
+   End;
+  End;
+  Ftr := 0;
+  For J := 1 To K Do Begin
+   M := L[J];
+   If (CosMoves^[M].Kind = CK_R) Or (CosMoves^[M].Kind = CK_W) Then Begin
+    Rep := False;
+    For I := 1 To J - 1 Do
+     If CosLow(CosMoves^[L[I]].Obj) = CosLow(CosMoves^[M].Obj) Then
+      If (CosMoves^[L[I]].Kind = CK_R) Or (CosMoves^[L[I]].Kind = CK_W) Then
+       Rep := True;
+    If Not Rep Then Inc(Ftr);
+   End;
+  End;
+  Det := 4 * (NE + NX);
+  If Det < 1 Then Det := 1;
+  If Det > 60 Then Det := 60;
+  Nm := CosLow(CosProcs^[P].Name);
+  If NW > 0 Then FpaAdd(CosProcs^[P].Name, FK_EI, Det, Ftr,
+                        CosProcs^[P].TaskId, True)
+  Else If (Pos('rapport', Nm) > 0) Or (Pos('report', Nm) > 0) Or
+          (Pos('imprim', Nm) > 0) Or (Pos('print', Nm) > 0) Or
+          (Pos('export', Nm) > 0) Or (Pos('calcul', Nm) > 0) Or
+          (Pos('bericht', Nm) > 0) Or (Pos('drucken', Nm) > 0) Then
+   FpaAdd(CosProcs^[P].Name, FK_EO, Det, Ftr, CosProcs^[P].TaskId, True)
+  Else FpaAdd(CosProcs^[P].Name, FK_EQ, Det, Ftr, CosProcs^[P].TaskId, True);
+ End;
+ For I := 1 To NS Do Begin
+  Nm := CosCap(Seen[I]);
+  If WrObj[I] Then FpaAdd(Nm, FK_ILF, 8, 1, 0, True)
+  Else FpaAdd(Nm, FK_EIF, 8, 1, 0, True);
+ End;
+End;
+
+{ ---- Estimation IFPUG ---- }
+
+Function FpaTaskFp(Id: Word): LongInt;
+Var N: LongInt;
+Begin
+ N := FpaDirect(Id);
+ If FpaUseAdj Then N := (N * FpaVaf + 50) Div 100;
+ FpaTaskFp := N;
+End;
+
+Procedure FpaApplyEstimate;
+Var I: Integer; T: PTask; N, Hrs, Days: LongInt; Cnt: Integer;
+Begin
+ Cnt := 0;
+ For I := 1 To Project.TaskCount Do Begin
+  T := Project.Tasks[I];
+  If (T <> Nil) And Not T^.IsSummary Then Begin
+   N := FpaTaskFp(T^.Id);
+   If N > 0 Then Begin
+    T^.Work := N * FpaHPF;
+    Hrs := (T^.Work + 9) Div 10;
+    If Project.HoursPerDay < 1 Then Days := Hrs
+    Else Days := (Hrs + Project.HoursPerDay - 1) Div Project.HoursPerDay;
+    If Days < 1 Then Days := 1;
+    T^.Duration := Days * 10;
+    T^.IsMilestone := False;
+    UpdateActualsFromPercent(T);
+    Inc(Cnt);
+   End;
+  End;
+ End;
+ CPMRecompute;
+ Project.Dirty := True;
+ NeedFullRedraw := True;
+ StatusMsg := 'IFPUG : ' + IntToStr(Cnt) + ' ' +
+              Tr('taches mises a jour|tasks updated|Aufgaben aktualisiert');
+End;
+
+Procedure DoFpaEstimate;
+Var X1, Y1, X2, Y2, X, Id: Integer; K: Char; Done, Dirty: Boolean;
+    S: String; V, Base: LongInt;
+
+ Procedure Paint;
+ Var Y: Integer;
+ Begin
+  If FpaUseAdj Then Base := FpaAfpTenths Div 10 Else Base := FpaUfp;
+  HideMouse;
+  DlgFrame(X1, Y1, X2, Y2, Tr('IFPUG - Estimation|IFPUG - Estimation|' +
+           'IFPUG - Schaetzung'));
+  Y := Y1 + 30;
+  DlgLabel(X1 + 16, Y, 'UFP : ' + IntToStr(FpaUfp) + '    VAF : ' +
+           FpaVafStr + '    AFP : ' +
+           CosTenths(FpaAfpTenths));
+  Y := Y + 16;
+  If FpaUseAdj Then S := 'AFP' Else S := 'UFP';
+  DlgLabel(X1 + 16, Y, Tr('Base de calcul|Basis|Berechnungsbasis') + ' : ' +
+           S + ' (' + IntToStr(Base) + ')');
+  Y := Y + 16;
+  DlgLabel(X1 + 16, Y, Tr('Productivite|Productivity|Produktivitaet') +
+           ' : ' + CosTenths(FpaHPF) + ' h/FP');
+  Y := Y + 16;
+  DlgLabel(X1 + 16, Y, Tr('Effort total|Total effort|Gesamtaufwand') + ' : ' +
+           CosTenths(Base * FpaHPF) + ' h');
+  Y := Y + 16;
+  If Project.HoursPerDay > 0 Then V := (Base * FpaHPF) Div Project.HoursPerDay
+  Else V := 0;
+  DlgLabel(X1 + 16, Y, Tr('Soit|That is|Das sind') + ' ' + CosTenths(V) +
+           ' ' + Tr('jours-personne|person-days|Personentage'));
+  Y := Y + 24;
+  DlgLabel(X1 + 16, Y, Tr('Appliquer : Travail = points x h/FP|Apply: ' +
+           'Work = points x h/FP|Anwenden: Arbeit = Punkte x h/FP'));
+  CosBtnN := 0; X := X1 + 16;
+  CosBtnAdd(X, Y2 - 34, 1, Tr('Productivite...|Productivity...|' +
+            'Produktivitaet...'));
+  CosBtnAdd(X, Y2 - 34, 2, Tr('Base UFP/AFP|Basis UFP/AFP|Basis UFP/AFP'));
+  CosBtnAdd(X, Y2 - 34, 3, Tr('Appliquer aux taches|Apply to tasks|' +
+            'Auf Aufgaben anwenden'));
+  CosBtnAdd(X, Y2 - 34, 4, Tr('Fermer|Close|Schliessen'));
+  ShowMouse;
+ End;
+
+Begin
+ X1 := 20; Y1 := 150; X2 := 620; Y2 := 330;
+ Done := False; Dirty := True; Id := 0;
+ Repeat
+  If Dirty Then Begin Paint; Dirty := False; End;
+  UpdateMouse; Id := 0;
+  If KeyPressed Then Begin
+   K := ReadKey;
+   If K = #0 Then ReadKey
+   Else If K = #27 Then Id := 4
+   Else If (K = 'p') Or (K = 'P') Then Id := 1
+   Else If (K = 'b') Or (K = 'B') Then Id := 2
+   Else If (K = 'a') Or (K = 'A') Or (K = #13) Then Id := 3;
+  End;
+  If LeftPressed Then Id := CosBtnAt(Mouse.X, Mouse.Y);
+  Case Id Of
+   1: Begin
+       S := CosTenths(FpaHPF);
+       If InputDlg('IFPUG', Tr('Productivite (heures par point) :|' +
+          'Productivity (hours per point):|' +
+          'Produktivitaet (Stunden pro Punkt):'), S, 8) Then
+        If CosParseTenths(S, V) And (V > 0) Then Begin
+         FpaHPF := V; Project.Dirty := True;
+        End;
+       Dirty := True;
+      End;
+   2: Begin
+       FpaUseAdj := Not FpaUseAdj; Project.Dirty := True; Dirty := True;
+      End;
+   3: Begin
+       If CosAsk('IFPUG', Tr('Remplacer le travail et la duree des taches|' +
+          'Overwrite the work and duration of the tasks|' +
+          'Arbeit und Dauer der Aufgaben ueberschreiben'),
+          Tr('liees a des composants IFPUG ?|linked to IFPUG components?|' +
+          'die mit IFPUG-Komponenten verknuepft sind?')) Then Begin
+        FpaApplyEstimate; Done := True;
+       End Else Dirty := True;
+      End;
+   4: Done := True;
+  End;
+  Delay(10);
+ Until Done;
+ NeedFullRedraw := True;
+End;
+
+{ ---- Facteur d'ajustement : 14 caracteristiques generales ---- }
+
+Function FpaGscName(I: Integer): String;
+Begin
+ Case I Of
+  1: FpaGscName := Tr('Communications de donnees|Data communications|' +
+                      'Datenkommunikation');
+  2: FpaGscName := Tr('Traitement reparti|Distributed processing|' +
+                      'Verteilte Verarbeitung');
+  3: FpaGscName := Tr('Performance|Performance|Leistung');
+  4: FpaGscName := Tr('Configuration tres utilisee|Heavily used ' +
+                      'configuration|Stark genutzte Konfiguration');
+  5: FpaGscName := Tr('Taux de transactions|Transaction rate|' +
+                      'Transaktionsrate');
+  6: FpaGscName := Tr('Saisie interactive|Online data entry|' +
+                      'Interaktive Eingabe');
+  7: FpaGscName := Tr('Efficacite utilisateur|End-user efficiency|' +
+                      'Benutzereffizienz');
+  8: FpaGscName := Tr('Mise a jour interactive|Online update|' +
+                      'Interaktive Aktualisierung');
+  9: FpaGscName := Tr('Traitement complexe|Complex processing|' +
+                      'Komplexe Verarbeitung');
+  10: FpaGscName := Tr('Reutilisabilite|Reusability|Wiederverwendbarkeit');
+  11: FpaGscName := Tr('Facilite d''installation|Installation ease|' +
+                       'Installierbarkeit');
+  12: FpaGscName := Tr('Facilite d''exploitation|Operational ease|' +
+                       'Betriebsfreundlichkeit');
+  13: FpaGscName := Tr('Sites multiples|Multiple sites|Mehrere Standorte');
+  14: FpaGscName := Tr('Facilite de changement|Facilitate change|' +
+                       'Aenderbarkeit');
+ Else FpaGscName := '?';
+ End;
+End;
+
+Procedure DoFpaGsc;
+Var X1, Y1, X2, Y2, X, Id, Sel, I, V: Integer; K, K2: Char;
+    Done, Dirty: Boolean;
+
+ Procedure Paint;
+ Var R, C, Y, Bx, J: Integer;
+ Begin
+  HideMouse;
+  DlgFrame(X1, Y1, X2, Y2, Tr('IFPUG - Facteur d''ajustement (GSC)|' +
+           'IFPUG - Value adjustment factor (GSC)|' +
+           'IFPUG - Bewertungsfaktor (GSC)'));
+  SetColor(CLR_BLACK);
+  OutTextXY(X1 + 380, Y1 + 24, '0   1   2   3   4   5');
+  For R := 1 To 14 Do Begin
+   Y := Y1 + 40 + (R - 1) * 18;
+   If R = Sel Then Begin
+    FillBox(X1 + 8, Y - 2, X2 - 8, Y + 14, CLR_LBLUE); SetColor(CLR_WHITE);
+   End Else SetColor(CLR_BLACK);
+   OutTextXY(X1 + 12, Y + 2, PadLeft(IntToStr(R), 2) + '. ' +
+             PadRight(FpaGscName(R), 36));
+   For C := 0 To 5 Do Begin
+    Bx := X1 + 376 + C * 32;
+    FillBox(Bx, Y, Bx + 14, Y + 12, CLR_WHITE);
+    SetColor(CLR_WIN_LO); Rectangle(Bx, Y, Bx + 14, Y + 12);
+    If FpaGsc[R] = C Then FillBox(Bx + 4, Y + 3, Bx + 10, Y + 9, CLR_BLACK);
+    If R = Sel Then SetColor(CLR_WHITE) Else SetColor(CLR_BLACK);
+   End;
+  End;
+  J := Y1 + 40 + 14 * 18 + 6;
+  SetColor(CLR_BLACK);
+  OutTextXY(X1 + 12, J, Tr('Somme|Sum|Summe') + ' : ' +
+            IntToStr(FpaGscSum) + '    VAF = 0,65 + 0,01 x ' +
+            IntToStr(FpaGscSum) + ' = ' + FpaVafStr +
+            '   UFP ' + IntToStr(FpaUfp) + ' -> AFP ' +
+            CosTenths(FpaAfpTenths));
+  OutTextXY(X1 + 12, J + 12, Tr('Fleches, 0-5 ou clic ; D = tout a 3, ' +
+            'Echap = fermer|Arrows, 0-5 or click; D = all 3, Esc = close|' +
+            'Pfeile, 0-5 oder Klick; D = alles 3, Esc = schliessen'));
+  CosBtnN := 0; X := X1 + 12;
+  CosBtnAdd(X, Y2 - 30, 1, Tr('Tout a 0|All 0|Alle 0'));
+  CosBtnAdd(X, Y2 - 30, 2, Tr('Tout a 3|All 3|Alle 3'));
+  CosBtnAdd(X, Y2 - 30, 3, Tr('Fermer|Close|Schliessen'));
+  ShowMouse;
+ End;
+
+Begin
+ X1 := 6; Y1 := 40; X2 := 633; Y2 := 410;
+ Sel := 1; Done := False; Dirty := True; Id := 0;
+ Repeat
+  If Dirty Then Begin Paint; Dirty := False; End;
+  UpdateMouse; Id := 0;
+  If KeyPressed Then Begin
+   K := ReadKey;
+   If K = #0 Then Begin
+    K2 := ReadKey;
+    Case K2 Of
+     #72: If Sel > 1 Then Dec(Sel);
+     #80: If Sel < 14 Then Inc(Sel);
+     #75: If FpaGsc[Sel] > 0 Then Dec(FpaGsc[Sel]);
+     #77: If FpaGsc[Sel] < 5 Then Inc(FpaGsc[Sel]);
+    End;
+    Dirty := True; Project.Dirty := True;
+   End Else If (K >= '0') And (K <= '5') Then Begin
+    FpaGsc[Sel] := Ord(K) - 48;
+    If Sel < 14 Then Inc(Sel);
+    Dirty := True; Project.Dirty := True;
+   End Else If (K = 'd') Or (K = 'D') Then Id := 2
+   Else If K = #27 Then Id := 3;
+  End;
+  If LeftPressed Then Begin
+   Id := CosBtnAt(Mouse.X, Mouse.Y);
+   If Id = 0 Then Begin
+    For I := 1 To 14 Do Begin
+     If InRect(Mouse.X, Mouse.Y, X1 + 8, Y1 + 38 + (I - 1) * 18, X2 - 8,
+               Y1 + 54 + (I - 1) * 18) Then Begin
+      Sel := I; Dirty := True;
+      V := (Mouse.X - (X1 + 370)) Div 32;
+      If (Mouse.X >= X1 + 370) And (V >= 0) And (V <= 5) Then Begin
+       FpaGsc[I] := V; Project.Dirty := True;
+      End;
+     End;
+    End;
+   End;
+  End;
+  Case Id Of
+   1: Begin
+       For I := 1 To 14 Do FpaGsc[I] := 0;
+       Project.Dirty := True; Dirty := True;
+      End;
+   2: Begin
+       For I := 1 To 14 Do FpaGsc[I] := 3;
+       Project.Dirty := True; Dirty := True;
+      End;
+   3: Done := True;
+  End;
+  Delay(10);
+ Until Done;
+ NeedFullRedraw := True;
+End;
+
+{ ---- Rapports ---- }
+
+Procedure CosGenFpa;
+Var K, C, I, J, N: Integer; Cnt: Array[1..5, 1..3] Of Integer;
+    Sub, Tot: LongInt; S: String; T: PTask; Miss, Unl: Integer;
+
+ Function Cell(Kd, Cp: Integer): String;
+ Begin
+  Cell := PadLeft(IntToStr(Cnt[Kd, Cp]), 3) + 'x' +
+          PadLeft(IntToStr(FpaW[Kd, Cp]), 2) + '=' +
+          PadLeft(IntToStr(Cnt[Kd, Cp] * FpaW[Kd, Cp]), 3) + '  ';
+ End;
+
+Begin
+ FpaRecalc;
+ CosRptHeader(Tr('POINTS DE FONCTION IFPUG|IFPUG FUNCTION POINTS|' +
+                 'IFPUG FUNKTIONSPUNKTE'));
+ If FpaN = 0 Then Begin
+  RptAdd('  ' + Tr('Aucun composant IFPUG defini.|No IFPUG component ' +
+         'defined.|Keine IFPUG-Komponente definiert.'));
+  Exit;
+ End;
+ For K := 1 To 5 Do For C := 1 To 3 Do Cnt[K, C] := 0;
+ Miss := 0; Unl := 0;
+ For I := 1 To FpaN Do Begin
+  Inc(Cnt[FpaItems^[I].Kind, FpaItems^[I].Cplx]);
+  If (FpaItems^[I].Det < 1) Or (FpaItems^[I].Ref < 1) Then Inc(Miss);
+  If FpaItems^[I].TaskId = 0 Then Inc(Unl);
+ End;
+ RptAdd('        ' + PadRight(Tr('Type|Type|Typ'), 18) +
+        PadRight(Tr('Faible (L)|Low (L)|Niedrig (L)'), 12) +
+        PadRight(Tr('Moyen (A)|Average (A)|Mittel (A)'), 12) +
+        PadRight(Tr('Eleve (H)|High (H)|Hoch (H)'), 12) + 'Total');
+ RptSep('-', 70);
+ Tot := 0;
+ For K := 1 To 5 Do Begin
+  Sub := 0;
+  For C := 1 To 3 Do Sub := Sub + Cnt[K, C] * FpaW[K, C];
+  Tot := Tot + Sub;
+  RptAdd('  ' + PadRight(FpaKindName(K), 4) + PadRight(FpaKindLong(K), 16) +
+         Cell(K, 1) + Cell(K, 2) + Cell(K, 3) + PadLeft(IntToStr(Sub), 4));
+ End;
+ RptSep('-', 70);
+ RptAdd('  ' + PadRight(Tr('TOTAL POINTS NON AJUSTES (UFP)|TOTAL UNADJUSTED ' +
+        'POINTS (UFP)|UNBEWERTETE PUNKTE (UFP)'), 60) +
+        PadLeft(IntToStr(Tot), 6));
+ RptAdd('');
+ RptAdd('  ' + Tr('FACTEUR D''AJUSTEMENT (GSC)|VALUE ADJUSTMENT FACTOR ' +
+        '(GSC)|BEWERTUNGSFAKTOR (GSC)'));
+ For I := 1 To 14 Do
+  RptAdd('   ' + PadLeft(IntToStr(I), 2) + '. ' +
+         PadRight(FpaGscName(I), 36) + IntToStr(FpaGsc[I]));
+ RptAdd('   ' + Tr('Somme|Sum|Summe') + ' = ' + IntToStr(FpaGscSum) +
+        '   VAF = 0,65 + 0,01 x ' + IntToStr(FpaGscSum) + ' = ' +
+        FpaVafStr);
+ RptAdd('  ' + PadRight(Tr('POINTS AJUSTES (AFP = UFP x VAF)|ADJUSTED ' +
+        'POINTS (AFP = UFP x VAF)|BEWERTETE PUNKTE (AFP)'), 60) +
+        PadLeft(CosTenths(FpaAfpTenths), 6));
+ RptAdd('');
+ { liste des composants }
+ RptAdd('  ' + Tr('COMPOSANTS|COMPONENTS|KOMPONENTEN'));
+ RptAdd('   #  ' + PadRight(Tr('Nom|Name|Name'), 26) + 'T    DET  REF C Pts' +
+        '  ' + Tr('Tache|Task|Task'));
+ RptSep('-', 70);
+ For I := 1 To FpaN Do Begin
+  S := PadLeft(IntToStr(I), 4) + '  ' + PadRight(FpaItems^[I].Name, 26) +
+       PadRight(FpaKindName(FpaItems^[I].Kind), 4) +
+       PadLeft(IntToStr(FpaItems^[I].Det), 4) +
+       PadLeft(IntToStr(FpaItems^[I].Ref), 5) + ' ' +
+       FpaCplxChar(FpaItems^[I].Cplx) +
+       PadLeft(IntToStr(FpaItems^[I].Pts), 4);
+  If FpaItems^[I].TaskId > 0 Then
+   S := S + '  #' + IntToStr(FpaItems^[I].TaskId);
+  RptAdd(S);
+ End;
+ RptAdd('');
+ { par tache }
+ N := 0;
+ For I := 1 To Project.TaskCount Do
+  If (Project.Tasks[I] <> Nil) And (FpaTaskPts(Project.Tasks[I]) > 0) Then
+   Inc(N);
+ If N > 0 Then Begin
+  RptAdd('  ' + Tr('PAR TACHE DU PROJET (UFP)|BY PROJECT TASK (UFP)|' +
+         'PRO PROJEKTAUFGABE (UFP)'));
+  RptSep('-', 70);
+  For I := 1 To Project.TaskCount Do Begin
+   T := Project.Tasks[I];
+   If T <> Nil Then
+    If FpaTaskPts(T) > 0 Then Begin
+     S := '';
+     For J := 2 To T^.OutlineLv Do S := S + ' ';
+     RptAdd(PadLeft(IntToStr(T^.Id), 4) + ' ' + PadRight(S + T^.Name, 34) +
+            PadLeft(IntToStr(FpaTaskPts(T)), 5) + ' UFP');
+    End;
+  End;
+  RptAdd('');
+ End;
+ RptAdd('  ' + Tr('EFFORT|EFFORT|AUFWAND'));
+ RptAdd('   UFP : ' + CosTenths(FpaUfp * FpaHPF) + ' h    AFP : ' +
+        CosTenths((FpaAfpTenths * FpaHPF) Div 10) + ' h   (' +
+        CosTenths(FpaHPF) + ' h/FP)');
+ RptAdd('');
+ RptAdd('  ' + Tr('CONTROLES|CHECKS|PRUEFUNGEN'));
+ If Miss > 0 Then
+  RptAdd('   ! ' + IntToStr(Miss) + ' ' + Tr('composant(s) avec DET ou ' +
+         'REF a 0|component(s) with DET or REF = 0|Komponente(n) mit ' +
+         'DET oder REF = 0'));
+ If Unl > 0 Then
+  RptAdd('   ! ' + IntToStr(Unl) + ' ' + Tr('composant(s) non lies a une ' +
+         'tache|component(s) not linked to a task|Komponente(n) ohne ' +
+         'Aufgabe'));
+ If (Miss = 0) And (Unl = 0) Then
+  RptAdd('   ' + Tr('Aucune anomalie.|No anomaly.|Keine Auffaelligkeit.'));
+End;
+
+Procedure CosGenCompare;
+Var I, J: Integer; T: PTask; C, U: LongInt; S: String;
+Begin
+ CosRecalc; FpaRecalc;
+ CosRptHeader(Tr('COMPARAISON COSMIC (CFP) / IFPUG (UFP)|COSMIC (CFP) / ' +
+                 'IFPUG (UFP) COMPARISON|VERGLEICH COSMIC (CFP) / IFPUG'));
+ RptAdd('  CFP  (COSMIC)        : ' + IntToStr(CosTotal));
+ RptAdd('  UFP  (IFPUG)         : ' + IntToStr(FpaUfp));
+ RptAdd('  AFP  (IFPUG ajuste)  : ' + CosTenths(FpaAfpTenths));
+ If CosTotal > 0 Then
+  RptAdd('  UFP / CFP            : ' + CosTenths((FpaUfp * 10) Div CosTotal));
+ RptAdd('');
+ RptAdd('  ' + Tr('EFFORT ESTIME|ESTIMATED EFFORT|GESCHAETZTER AUFWAND'));
+ RptAdd('   COSMIC : ' + CosTenths(CosTotal * CosHPC) + ' h  (' +
+        CosTenths(CosHPC) + ' h/CFP)');
+ RptAdd('   IFPUG  : ' + CosTenths(FpaUfp * FpaHPF) + ' h  (UFP, ' +
+        CosTenths(FpaHPF) + ' h/FP)');
+ RptAdd('');
+ RptAdd('  ' + Tr('PAR TACHE|BY TASK|PRO AUFGABE'));
+ RptAdd('  ' + PadRight('#  ' + Tr('Tache|Task|Task'), 36) + '   CFP   UFP');
+ RptSep('-', 70);
+ For I := 1 To Project.TaskCount Do Begin
+  T := Project.Tasks[I];
+  If T <> Nil Then Begin
+   C := CosTaskCFP(T); U := FpaTaskPts(T);
+   If (C > 0) Or (U > 0) Then Begin
+    S := '';
+    For J := 2 To T^.OutlineLv Do S := S + ' ';
+    RptAdd(PadLeft(IntToStr(T^.Id), 4) + ' ' + PadRight(S + T^.Name, 33) +
+           PadLeft(IntToStr(C), 6) + PadLeft(IntToStr(U), 6));
+   End;
+  End;
+ End;
+ RptAdd('');
+ CosWrap('  ', Tr('Les deux methodes mesurent des choses differentes : ' +
+  'COSMIC ' +
+  'compte les mouvements de donnees de chaque processus, IFPUG pondere ' +
+  'les transactions et les fichiers par leur complexite. Les ecarts sont ' +
+  'normaux ; comparez-les surtout a vos donnees historiques.|' +
+  'The two methods measure different things: COSMIC counts the data ' +
+  'movements of each process, IFPUG weights transactions and files by ' +
+  'complexity. Differences are normal; compare them mainly with your ' +
+  'historical data.'), 70);
+End;
+
+{ ---- Atelier des composants IFPUG ---- }
+
+Procedure DoFpaWorkbench;
+Var X1, Y1, X2, Y2, ListY, Rows, X, Sel, Top, Id, I: Integer;
+    K, K2: Char; Done, Dirty, Changed: Boolean; S: String; Tid: LongInt;
+    ClkTick: LongInt; ClkRow: Integer;
+
+ Procedure Fit;
+ Begin
+  If FpaN = 0 Then Sel := 0
+  Else Begin
+   If Sel < 1 Then Sel := 1;
+   If Sel > FpaN Then Sel := FpaN;
+  End;
+  If Sel > 0 Then Begin
+   If Sel <= Top Then Top := Sel - 1;
+   If Sel > Top + Rows Then Top := Sel - Rows;
+  End;
+  If Top < 0 Then Top := 0;
+ End;
+
+ Procedure Paint;
+ Var Row, Y, J: Integer;
+ Begin
+  HideMouse;
+  DlgFrame(X1, Y1, X2, Y2, Tr('IFPUG - Composants des points de fonction|' +
+           'IFPUG - Function point components|' +
+           'IFPUG - Funktionspunkt-Komponenten') + '  (' +
+           IntToStr(FpaUfp) + ' UFP)');
+  SetColor(CLR_BLACK);
+  OutTextXY(X1 + 10, Y1 + 24, '  # ' + PadRight(Tr('Nom|Name|Name'), 26) +
+            ' T     DET  REF C  Pts  ID  ' + Tr('Type|Type|Typ'));
+  FillBox(X1 + 6, ListY, X2 - 6, ListY + Rows * 12 + 2, CLR_WHITE);
+  SetColor(CLR_WIN_LO);
+  Rectangle(X1 + 6, ListY, X2 - 6, ListY + Rows * 12 + 2);
+  For Row := 1 To Rows Do Begin
+   J := Top + Row;
+   If J > FpaN Then Break;
+   Y := ListY + 2 + (Row - 1) * 12;
+   If J = Sel Then Begin
+    FillBox(X1 + 7, Y - 1, X2 - 7, Y + 10, CLR_LBLUE); SetColor(CLR_WHITE);
+   End Else SetColor(CLR_BLACK);
+   If FpaItems^[J].TaskId > 0 Then S := '#' + IntToStr(FpaItems^[J].TaskId)
+   Else S := '-';
+   OutTextXY(X1 + 10, Y, PadLeft(IntToStr(J), 3) + ' ' +
+             PadRight(FpaItems^[J].Name, 26) + ' ' +
+             PadRight(FpaKindName(FpaItems^[J].Kind), 4) +
+             PadLeft(IntToStr(FpaItems^[J].Det), 4) +
+             PadLeft(IntToStr(FpaItems^[J].Ref), 5) + ' ' +
+             FpaCplxChar(FpaItems^[J].Cplx) +
+             PadLeft(IntToStr(FpaItems^[J].Pts), 5) + PadLeft(S, 5) + '  ' +
+             FpaKindLong(FpaItems^[J].Kind));
+  End;
+  Y := ListY + Rows * 12 + 8;
+  SetColor(CLR_BLACK);
+  OutTextXY(X1 + 10, Y, 'UFP : ' + IntToStr(FpaUfp) + '    VAF : ' +
+            FpaVafStr + '    AFP : ' + CosTenths(FpaAfpTenths) +
+            '    CFP : ' + IntToStr(CosTotal) + '    ' +
+            IntToStr(FpaN) + ' ' + Tr('composants|components|Komponenten'));
+  If Sel > 0 Then Begin
+   S := Tr('Tache|Task|Aufgabe') + ' : ';
+   If FpaItems^[Sel].TaskId > 0 Then
+    S := S + '#' + IntToStr(FpaItems^[Sel].TaskId) + ' ' +
+         CosTaskName(FpaItems^[Sel].TaskId)
+   Else S := S + Tr('(aucune)|(none)|(keine)');
+   If FpaItems^[Sel].Kind >= FK_ILF Then
+    S := S + '   (RET = ' + IntToStr(FpaItems^[Sel].Ref) + ')'
+   Else S := S + '   (FTR = ' + IntToStr(FpaItems^[Sel].Ref) + ')';
+   OutTextXY(X1 + 10, Y + 12, Copy(S, 1, 76));
+  End;
+  SetColor(CLR_DGRAY);
+  OutTextXY(X1 + 10, Y + 26, Tr('Touches : Ins, Suppr, Entree, 1-5 = type ' +
+            '(EI EO EQ ILF EIF)|Keys: Ins, Del, Enter, 1-5 = type (EI EO ' +
+            'EQ ILF EIF)|Tasten: Einfg, Entf, Eingabe, 1-5 = Typ'));
+  CosBtnN := 0; X := X1 + 8; Y := Y2 - 52;
+  CosBtnAdd(X, Y, 1, Tr('Nouveau|New|Neu'));
+  CosBtnAdd(X, Y, 2, Tr('Renommer|Rename|Umbenennen'));
+  CosBtnAdd(X, Y, 3, Tr('Supprimer|Delete|Loeschen'));
+  CosBtnAdd(X, Y, 4, Tr('Type|Type|Typ'));
+  CosBtnAdd(X, Y, 5, 'DET');
+  CosBtnAdd(X, Y, 6, Tr('REF (FTR/RET)|REF (FTR/RET)|REF (FTR/RET)'));
+  CosBtnAdd(X, Y, 7, Tr('Lier tache|Link task|Aufgabe'));
+  Y := Y + 24; X := X1 + 8;
+  CosBtnAdd(X, Y, 10, Tr('Deriver de COSMIC|Derive from COSMIC|' +
+            'Aus COSMIC ableiten'));
+  CosBtnAdd(X, Y, 11, Tr('GSC...|GSC...|GSC...'));
+  CosBtnAdd(X, Y, 12, Tr('Estimer|Estimate|Schaetzen'));
+  CosBtnAdd(X, Y, 13, Tr('Rapport|Report|Bericht'));
+  CosBtnAdd(X, Y, 14, Tr('Comparer|Compare|Vergleich'));
+  CosBtnAdd(X, Y, 15, Tr('Fermer|Close|Schliessen'));
+  ShowMouse;
+ End;
+
+ Procedure AskNum(Which: Integer);
+ Var T: String; V: LongInt;
+ Begin
+  If Sel = 0 Then Exit;
+  If Which = 1 Then T := IntToStr(FpaItems^[Sel].Det)
+  Else T := IntToStr(FpaItems^[Sel].Ref);
+  If InputDlg('IFPUG', Tr('Valeur (nombre entier) :|Value (integer):|' +
+     'Wert (ganze Zahl):'), T, 4) Then Begin
+   V := StrToIntDef(T, -1);
+   If (V >= 0) And (V <= 999) Then Begin
+    If Which = 1 Then FpaItems^[Sel].Det := V Else FpaItems^[Sel].Ref := V;
+    FpaItems^[Sel].Auto := False;
+    Changed := True;
+   End;
+  End;
+  Dirty := True;
+ End;
+
+ Procedure NewItem;
+ Var T: String; P: Integer;
+ Begin
+  T := '';
+  If InputDlg(Tr('Nouveau composant|New component|Neue Komponente'),
+     Tr('Nom du composant :|Component name:|Komponentenname:'), T,
+     40) Then Begin
+   If TrimStr(T) <> '' Then Begin
+    P := FpaAdd(T, FK_EI, 4, 1, 0, False);
+    If P > 0 Then Begin Sel := P; Changed := True; End;
+   End;
+  End;
+  Dirty := True;
+ End;
+
+Begin
+ X1 := 6; Y1 := 18; X2 := 633; Y2 := 461; ListY := Y1 + 36; Rows := 22;
+ Sel := 0; Top := 0; If FpaN > 0 Then Sel := 1;
+ Done := False; Dirty := True; Changed := False; ClkTick := -1000; ClkRow := 0;
+ FpaRecalc;
+ Repeat
+  Fit;
+  If Dirty Then Begin Paint; Dirty := False; End;
+  UpdateMouse; Id := 0;
+  If KeyPressed Then Begin
+   K := ReadKey;
+   If K = #0 Then Begin
+    K2 := ReadKey;
+    Case K2 Of
+     #72: Dec(Sel);
+     #80: Inc(Sel);
+     #73: Sel := Sel - Rows;
+     #81: Sel := Sel + Rows;
+     #71: Sel := 1;
+     #79: Sel := FpaN;
+     #82: Id := 1;
+     #83: Id := 3;
+    End;
+    Dirty := True;
+   End Else Case K Of
+    #27: Id := 15;
+    #13: Id := 2;
+    '1'..'5': If Sel > 0 Then Begin
+               FpaItems^[Sel].Kind := Ord(K) - 48;
+               FpaItems^[Sel].Auto := False; Changed := True; Dirty := True;
+              End;
+   End;
+  End;
+  If LeftPressed Then Begin
+   Id := CosBtnAt(Mouse.X, Mouse.Y);
+   If (Id = 0) And InRect(Mouse.X, Mouse.Y, X1 + 6, ListY, X2 - 6,
+                          ListY + Rows * 12 + 2) Then Begin
+    I := Top + ((Mouse.Y - (ListY + 2)) Div 12) + 1;
+    If (I >= 1) And (I <= FpaN) Then Begin
+     If (I = Sel) And (ClkRow = I) And (TickCount - ClkTick < 50) Then Id := 2
+     Else Sel := I;
+     ClkRow := I; ClkTick := TickCount;
+    End;
+    Dirty := True;
+   End;
+  End;
+  If Id <> 0 Then Begin
+   Case Id Of
+    1: NewItem;
+    2: If Sel > 0 Then Begin
+        S := FpaItems^[Sel].Name;
+        If InputDlg('IFPUG', Tr('Nom du composant :|Component name:|' +
+           'Komponentenname:'), S, 40) And (TrimStr(S) <> '') Then Begin
+         FpaItems^[Sel].Name := S; Changed := True;
+        End;
+        Dirty := True;
+       End;
+    3: If Sel > 0 Then Begin
+        FpaDel(Sel); Changed := True;
+       End;
+    4: If Sel > 0 Then Begin
+        FpaItems^[Sel].Kind := FpaItems^[Sel].Kind Mod 5 + 1;
+        FpaItems^[Sel].Auto := False; Changed := True;
+       End;
+    5: AskNum(1);
+    6: AskNum(2);
+    7: If Sel > 0 Then Begin
+        Tid := FpaItems^[Sel].TaskId;
+        If (Tid = 0) And (CurTaskIdx >= 1) Then Tid := CurTaskIdx;
+        S := IntToStr(Tid);
+        If InputDlg('IFPUG', Tr('ID de la tache liee (0 = aucune) :|ID of ' +
+           'the linked task (0 = none):|ID der Aufgabe (0 = keine):'),
+           S, 5) Then Begin
+         Tid := StrToIntDef(S, -1);
+         I := FindTaskByIdField(Tid);
+         If Tid = 0 Then Begin
+          FpaItems^[Sel].TaskId := 0; Changed := True;
+         End Else If (Tid > 0) And (I > 0) Then Begin
+          If Project.Tasks[I]^.IsSummary Then
+           MessageBox('IFPUG', Tr('Choisir une tache non recapitulative.|' +
+            'Choose a non-summary task.|Keine Sammelaufgabe waehlen.'))
+          Else Begin FpaItems^[Sel].TaskId := Tid; Changed := True; End;
+         End Else MessageBox('IFPUG', Tr('Tache inexistante.|Unknown task.|' +
+           'Unbekannte Aufgabe.'));
+        End;
+        Dirty := True;
+       End;
+    10: If CosNProc = 0 Then
+         MessageBox('IFPUG', Tr('Definir d''abord des processus COSMIC.|' +
+          'Define COSMIC processes first.|Zuerst COSMIC-Prozesse definieren.')
+          )
+        Else If (FpaN = 0) Or CosAsk('IFPUG', Tr('Remplacer les composants ' +
+          'derives automatiquement ?|Replace the automatically derived ' +
+          'components?|Automatisch abgeleitete Komponenten ersetzen?'), '')
+         Then Begin
+         FpaFromCosmic; Changed := True; Sel := 1;
+        End;
+    11: DoFpaGsc;
+    12: DoFpaEstimate;
+    13: Begin CosGenFpa; DoReportPreview; End;
+    14: Begin CosGenCompare; DoReportPreview; End;
+    15: Done := True;
+   End;
+   FpaRecalc;
+   Dirty := True;
+  End;
+  Inc(TickCount);
+  Delay(10);
+ Until Done;
+ If Changed Then Project.Dirty := True;
+ NeedFullRedraw := True;
 End;
 
 { ---- Estimation : CFP -> travail et duree ---- }
@@ -11004,6 +12035,7 @@ Var X1, Y1, X2, Y2, LX2, RX1, ListY, Rows, X: Integer;
   CosBtnAdd(X, Y, 15, 'W');
   CosBtnAdd(X, Y, 16, 'Chg');
   CosBtnAdd(X, Y, 17, Tr('Supprimer|Delete|Loeschen'));
+  CosBtnAdd(X, Y, 27, Tr('IFPUG...|IFPUG...|IFPUG...'));
   Y := Y + 22; X := X1 + 8;
   CosBtnAdd(X, Y, 20, Tr('Exigences|Requirements|Anforderungen'));
   CosBtnAdd(X, Y, 21, Tr('Analyser|Analyze|Analysieren'));
@@ -11235,6 +12267,7 @@ Begin
     24: Begin CosGenChange; DoReportPreview; End;
     25: DoCosParams;
     26: Done := True;
+    27: DoFpaWorkbench;
    End;
    CosRecalc;
    Dirty := True;
@@ -11246,15 +12279,15 @@ Begin
  NeedFullRedraw := True;
 End;
 
-Procedure CosShowCfpCol;
+Procedure CosShowCol(F: Byte; Pos: Integer);
 Var I, J: Integer; C: TGridCol;
 Begin
- If ColIndexOfField(FLD_CFP) = 0 Then ColToggleField(FLD_CFP);
- I := ColIndexOfField(FLD_CFP);
- If I > 4 Then Begin
+ If ColIndexOfField(F) = 0 Then ColToggleField(F);
+ I := ColIndexOfField(F);
+ If (I > Pos) And (I > 0) Then Begin
   C := Cols[I];
-  For J := I DownTo 5 Do Cols[J] := Cols[J - 1];
-  Cols[4] := C;
+  For J := I DownTo Pos + 1 Do Cols[J] := Cols[J - 1];
+  Cols[Pos] := C;
  End;
  NeedFullRedraw := True;
 End;
@@ -11343,10 +12376,13 @@ Begin
   End;
  CosRecalc;
  CosApplyEstimate;
+ FpaFromCosmic;
+ FpaRecalc;
  CurTaskIdx := 1; GridScrollY := 0;
  GanttOriginDt := Project.StartDate - 3;
  Project.Dirty := False;
- CosShowCfpCol;
+ CosShowCol(FLD_CFP, 4);
+ CosShowCol(FLD_UFP, 5);
  NeedFullRedraw := True;
 End;
 
@@ -11355,7 +12391,14 @@ End;
 Procedure ActionCosCol;
 Begin
  If ColIndexOfField(FLD_CFP) > 0 Then ColToggleField(FLD_CFP)
- Else CosShowCfpCol;
+ Else CosShowCol(FLD_CFP, 4);
+ NeedFullRedraw := True;
+End;
+
+Procedure ActionFpaCol;
+Begin
+ If ColIndexOfField(FLD_UFP) > 0 Then ColToggleField(FLD_UFP)
+ Else CosShowCol(FLD_UFP, 5);
  NeedFullRedraw := True;
 End;
 
@@ -11926,7 +12969,7 @@ End;
 Procedure CtxColsSub;
 Var F: Integer; Tt: String; W: Integer;
 Begin
- For F := 1 To 22 Do Begin
+ For F := 1 To 23 Do Begin
   If F = FLD_IND Then Continue;
   FieldDefaults(F, Tt, W);
   CtxAddChk(CM_COLS, Tt, '', ACT_COL_SHOW + F, F = FLD_NAME, ColIndexOfField(F) > 0);
@@ -12254,7 +13297,7 @@ Begin
   ACT_RV_PASTECELL: ActionRVPasteCell;
   ACT_RV_CLEARCELL: ActionRVClearCell;
  Else
-  If (A > ACT_COL_SHOW) And (A <= ACT_COL_SHOW + 22) Then ColToggleField(A - ACT_COL_SHOW)
+  If (A > ACT_COL_SHOW) And (A <= ACT_COL_SHOW + 23) Then ColToggleField(A - ACT_COL_SHOW)
   Else CtxDispatch := False;
  End;
 End;
@@ -12317,6 +13360,16 @@ Begin
   ACT_COS_PARAM:  DoCosParams;
   ACT_COS_COL:    ActionCosCol;
   ACT_COS_DEMO:   CosLoadDemo;
+  ACT_FPA_EDIT:   DoFpaWorkbench;
+  ACT_FPA_RPT:    Begin
+                   CosGenFpa; DoReportPreview; NeedFullRedraw := True;
+                  End;
+  ACT_FPA_CMP:    Begin
+                   CosGenCompare; DoReportPreview; NeedFullRedraw := True;
+                  End;
+  ACT_FPA_GSC:    DoFpaGsc;
+  ACT_FPA_EST:    DoFpaEstimate;
+  ACT_FPA_COL:    ActionFpaCol;
   ACT_COS_HELP:   Begin
                    CosGenHelp; DoReportPreview; NeedFullRedraw := True;
                   End;
@@ -12902,7 +13955,7 @@ Begin
  WriteLn(HelpOutput,'Ruban : souris, F10 ou Alt+lettre, fleches, Tab/Maj+Tab, Entree et Echap.');
  WriteLn(HelpOutput,'Alt+F Fichier, Alt+E Accueil, Alt+A Affichage, Alt+I Insertion, Alt+O Format,');
  WriteLn(HelpOutput,'Alt+T Outils, Alt+P Projet, Alt+N Fenetre, Alt+H Aide.');
- WriteLn(HelpOutput,'Alt+C COSMIC : mesure fonctionnelle (CFP).');
+ WriteLn(HelpOutput,'Alt+C COSMIC : mesure fonctionnelle (CFP, UFP IFPUG).');
  Close(HelpOutput);
 End;
 { Page d'accueil : retourne 1 = exemple, 2 = nouveau, 3 = projet ouvert }

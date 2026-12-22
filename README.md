@@ -354,6 +354,8 @@ ScopeMaster : la taille fonctionnelle d'un logiciel est mesuree a partir de
 ses exigences, puis reliee aux taches, a l'effort et a la duree du projet.
 Un mouvement de donnees (Entree E, Sortie X, Lecture R, Ecriture W) vaut
 1 CFP ; la taille d'un processus fonctionnel est son nombre de mouvements.
+Les points de fonction IFPUG (ISO/IEC 20926) sont aussi pris en charge :
+composants ponderes par la complexite (UFP), facteur d'ajustement (AFP).
 
 Menu COSMIC (Alt+C) :
 
@@ -369,6 +371,12 @@ Menu COSMIC (Alt+C) :
 | Parametres COSMIC... | Productivite (h/CFP), but et portee de la mesure, Sortie pour les messages d'erreur |
 | Colonne CFP | Affiche la colonne CFP (cumulee sur les taches recapitulatives) |
 | Exemple COSMIC... | Projet d'exemple (gestion de bibliotheque) mesure en CFP |
+| Points de fonction IFPUG... | Atelier des composants EI, EO, EQ, ILF et EIF (DET, FTR/RET, complexite faible/moyenne/elevee calculee, lien vers une tache) ; bouton « Deriver de COSMIC » pour generer les composants a partir des processus |
+| Rapport IFPUG (UFP/AFP) | Matrice type x complexite, 14 caracteristiques generales (GSC), UFP, VAF et AFP, liste des composants, UFP par tache, controles |
+| Comparaison CFP / UFP | Les deux mesures et les deux efforts cote a cote, par tache |
+| Facteur d'ajustement (GSC)... | Les 14 caracteristiques generales (0 a 5), VAF = 0,65 + 0,01 x somme |
+| Estimation IFPUG... | Travail = points (UFP ou AFP) x h/point, applique aux taches liees |
+| Colonne UFP | Affiche la colonne UFP (cumulee sur les taches recapitulatives) |
 
 Les donnees COSMIC sont enregistrees avec le projet dans un fichier
 compagnon `<projet>.COS` (texte). Les textes de la partie COSMIC suivent la
