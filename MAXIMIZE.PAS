@@ -10695,7 +10695,8 @@ End;
 
 Procedure ShowHelpLine;
 Begin
- WriteLn('MAXIMIZE - Cette commande permet de lancer Maximilien CRM (clone de Maximizer CRM).');
+ WriteLn('MAXIMIZE - Cette commande permet de lancer Maximilien CRM ' +
+         '(clone de Maximizer CRM).');
  WriteLn;
  WriteLn('Syntaxe : MAXIMIZE [/D:dossier] [/U:utilisateur] [-maxscreen]');
  WriteLn('              MAXIMIZE /SQL "requete" [/D:dossier]');

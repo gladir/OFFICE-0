@@ -344,7 +344,55 @@ hauteur du ruban. Le survol et le focus clavier du ruban ne redessinent pas
 la grille. Une saisie de cellule est validee avant l'ouverture d'un onglet.
 
 Navigation : souris, F10 ou Alt+lettre, fleches, Tab/Maj+Tab, Entree et Echap.
-Les raccourcis des neuf onglets sont listes dans l'aide de la commande.
+Les raccourcis des dix onglets sont listes dans l'aide de la commande.
+
+<h2>Commandes de Project ajoutees</h2>
+
+| Menu | Commande | Role |
+|------|----------|------|
+| Fichier | Fermer | Propose d'enregistrer, puis ferme la fenetre courante |
+| Edition | Annuler, Retablir (Ctrl+Z, Ctrl+Y) | Historique de 30 niveaux (taches, ressources, calendriers, COSMIC, IFPUG) |
+| Insertion | Ressource, Colonne, Note | Nouvelle ressource, choix des colonnes du tableau, note de la tache |
+| Format | Police, Barre de Gantt, Echelle de temps, Quadrillage, Disposition | Couleurs, styles, niveaux de l'echelle, lignes, largeur de la grille et zoom |
+| Outils | Options, Ressources | Options de planification et de format, feuille des ressources |
+| Projet | Calendriers, Statistiques, Champs personnalises | Jours ouvres, heures et exceptions (utilises par le calcul du planning), rapport d'avancement, champs personnalises |
+| Fenetre | Nouvelle fenetre, Reorganiser, liste des projets | Jusqu'a 8 projets ouverts en meme temps |
+
+<h2>COSMIC dans Project : mesure fonctionnelle (CFP)</h2>
+
+PROJECT.PAS integre la methode COSMIC (Common Software Measurement
+International Consortium, ISO/IEC 19761) dans l'esprit d'un outil comme
+ScopeMaster : la taille fonctionnelle d'un logiciel est mesuree a partir de
+ses exigences, puis reliee aux taches, a l'effort et a la duree du projet.
+Un mouvement de donnees (Entree E, Sortie X, Lecture R, Ecriture W) vaut
+1 CFP ; la taille d'un processus fonctionnel est son nombre de mouvements.
+Les points de fonction IFPUG (ISO/IEC 20926) sont aussi pris en charge :
+composants ponderes par la complexite (UFP), facteur d'ajustement (AFP).
+
+Menu COSMIC (Alt+C) :
+
+| Commande | Role |
+|----------|------|
+| Processus fonctionnels... | Atelier : processus, mouvements de donnees, utilisateur fonctionnel, declencheur, lien vers une tache, marquage ajoute/modifie/supprime |
+| Exigences... | Liste des exigences (saisie ou import .TXT, une par ligne), score de qualite et constats par exigence |
+| Analyser les exigences | Detecte termes vagues, modaux faibles, exigences negatives ou incompletes, acteurs absents, verbes ambigus (gerer = CRUD) et genere processus et mouvements |
+| Rapport de taille (CFP) | Taille par processus, par tache et par phase, histogramme, CFP realises (valeur acquise), controles |
+| Taille des changements | Mouvements ajoutes, modifies et supprimes (taille du changement) |
+| Qualite des exigences | Rapport de qualite de type ScopeMaster |
+| Estimation effort/duree... | Travail = CFP x h/CFP ; duree = travail / heures par jour, appliques aux taches liees |
+| Parametres COSMIC... | Productivite (h/CFP), but et portee de la mesure, Sortie pour les messages d'erreur |
+| Colonne CFP | Affiche la colonne CFP (cumulee sur les taches recapitulatives) |
+| Exemple COSMIC... | Projet d'exemple (gestion de bibliotheque) mesure en CFP |
+| Points de fonction IFPUG... | Atelier des composants EI, EO, EQ, ILF et EIF (DET, FTR/RET, complexite faible/moyenne/elevee calculee, lien vers une tache) ; bouton « Deriver de COSMIC » pour generer les composants a partir des processus |
+| Rapport IFPUG (UFP/AFP) | Matrice type x complexite, 14 caracteristiques generales (GSC), UFP, VAF et AFP, liste des composants, UFP par tache, controles |
+| Comparaison CFP / UFP | Les deux mesures et les deux efforts cote a cote, par tache |
+| Facteur d'ajustement (GSC)... | Les 14 caracteristiques generales (0 a 5), VAF = 0,65 + 0,01 x somme |
+| Estimation IFPUG... | Travail = points (UFP ou AFP) x h/point, applique aux taches liees |
+| Colonne UFP | Affiche la colonne UFP (cumulee sur les taches recapitulatives) |
+
+Les donnees COSMIC sont enregistrees avec le projet dans un fichier
+compagnon `<projet>.COS` (texte). Les textes de la partie COSMIC suivent la
+variable d'environnement LANGUAGE (FR par defaut, EN, GR, SP, IT).
 
 <h2>VISIO : menus classiques et ruban</h2>
 
