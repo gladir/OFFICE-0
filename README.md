@@ -344,7 +344,35 @@ hauteur du ruban. Le survol et le focus clavier du ruban ne redessinent pas
 la grille. Une saisie de cellule est validee avant l'ouverture d'un onglet.
 
 Navigation : souris, F10 ou Alt+lettre, fleches, Tab/Maj+Tab, Entree et Echap.
-Les raccourcis des neuf onglets sont listes dans l'aide de la commande.
+Les raccourcis des dix onglets sont listes dans l'aide de la commande.
+
+<h2>COSMIC dans Project : mesure fonctionnelle (CFP)</h2>
+
+PROJECT.PAS integre la methode COSMIC (Common Software Measurement
+International Consortium, ISO/IEC 19761) dans l'esprit d'un outil comme
+ScopeMaster : la taille fonctionnelle d'un logiciel est mesuree a partir de
+ses exigences, puis reliee aux taches, a l'effort et a la duree du projet.
+Un mouvement de donnees (Entree E, Sortie X, Lecture R, Ecriture W) vaut
+1 CFP ; la taille d'un processus fonctionnel est son nombre de mouvements.
+
+Menu COSMIC (Alt+C) :
+
+| Commande | Role |
+|----------|------|
+| Processus fonctionnels... | Atelier : processus, mouvements de donnees, utilisateur fonctionnel, declencheur, lien vers une tache, marquage ajoute/modifie/supprime |
+| Exigences... | Liste des exigences (saisie ou import .TXT, une par ligne), score de qualite et constats par exigence |
+| Analyser les exigences | Detecte termes vagues, modaux faibles, exigences negatives ou incompletes, acteurs absents, verbes ambigus (gerer = CRUD) et genere processus et mouvements |
+| Rapport de taille (CFP) | Taille par processus, par tache et par phase, histogramme, CFP realises (valeur acquise), controles |
+| Taille des changements | Mouvements ajoutes, modifies et supprimes (taille du changement) |
+| Qualite des exigences | Rapport de qualite de type ScopeMaster |
+| Estimation effort/duree... | Travail = CFP x h/CFP ; duree = travail / heures par jour, appliques aux taches liees |
+| Parametres COSMIC... | Productivite (h/CFP), but et portee de la mesure, Sortie pour les messages d'erreur |
+| Colonne CFP | Affiche la colonne CFP (cumulee sur les taches recapitulatives) |
+| Exemple COSMIC... | Projet d'exemple (gestion de bibliotheque) mesure en CFP |
+
+Les donnees COSMIC sont enregistrees avec le projet dans un fichier
+compagnon `<projet>.COS` (texte). Les textes de la partie COSMIC suivent la
+variable d'environnement LANGUAGE (FR par defaut, EN, GR, SP, IT).
 
 <h2>VISIO : menus classiques et ruban</h2>
 

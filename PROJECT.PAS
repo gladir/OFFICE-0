@@ -173,7 +173,7 @@ Const
  FLD_PERCENT = 9; FLD_WBS = 10; FLD_COST = 11; FLD_WORK = 12;
  FLD_PRIO = 13; FLD_NOTES = 14;
  FLD_TSLACK = 15; FLD_FSLACK = 16; FLD_ES = 17; FLD_EF = 18;
- FLD_LS = 19; FLD_LF = 20; FLD_CRIT = 21;
+ FLD_LS = 19; FLD_LF = 20; FLD_CRIT = 21; FLD_CFP = 22;
 
  ACT_NONE = 0;
  ACT_NEW = 1;     ACT_OPEN = 2;    ACT_SAVE = 3;    ACT_SAVEAS = 4;
@@ -203,6 +203,17 @@ Const
  ACT_RPT_RES    = 104;
  ACT_RPT_COST   = 105;
  ACT_RPT_MS     = 106;
+ ACT_COS_EDIT   = 300;
+ ACT_COS_REQ    = 301;
+ ACT_COS_ANA    = 302;
+ ACT_COS_RPT    = 303;
+ ACT_COS_CHG    = 304;
+ ACT_COS_QUAL   = 305;
+ ACT_COS_EST    = 306;
+ ACT_COS_PARAM  = 307;
+ ACT_COS_COL    = 308;
+ ACT_COS_DEMO   = 309;
+ ACT_COS_HELP   = 310;
 
  ICO_NEW = 1; ICO_OPEN = 2; ICO_SAVE = 3; ICO_PRINT = 4;
  ICO_CUT = 5; ICO_COPY = 6; ICO_PASTE = 7;
@@ -431,7 +442,7 @@ Var
  Pictures      : Array[1..MAX_PICTURES] Of PPicture;
  PicCount      : Integer;
 
- Menus         : Array[1..9] Of TMenu;
+ Menus         : Array[1..10] Of TMenu;
  MenuCount     : Integer;
  MenuOpen      : Integer;
  MenuHover     : Integer;
@@ -1057,6 +1068,1086 @@ Begin
  PicCount := 0;
 End;
 
+{ ====================================================================== }
+{   COSMIC (ISO/IEC 19761) : mesure de la taille fonctionnelle en CFP     }
+{   Modele de donnees, analyse des exigences (type ScopeMaster) et        }
+{   fichier compagnon .COS                                                }
+{ ====================================================================== }
+
+Const
+ COS_MAX_PROC = 250;
+ COS_MAX_MOVE = 1500;
+ COS_MAX_REQ  = 120;
+ COS_MAX_PM   = 40;
+ CK_E = 1; CK_X = 2; CK_R = 3; CK_W = 4;
+
+Type
+ TCosProc = Record
+  Name    : String[48];
+  Trigger : String[40];
+  FUser   : String[28];
+  TaskId  : Word;
+  Src     : Integer;
+  Auto    : Boolean;
+  Cfp     : Integer;
+  NAdd    : Integer;
+  NMod    : Integer;
+  NDel    : Integer;
+ End;
+
+ TCosMove = Record
+  Proc : Integer;
+  Kind : Byte;
+  Chg  : Byte;
+  Obj  : String[30];
+ End;
+
+ TCosReq = Record
+  Txt    : String[160];
+  TaskId : Word;
+  Score  : Integer;
+  Done   : Boolean;
+ End;
+
+ TCosProcArr = Array[1..COS_MAX_PROC] Of TCosProc;
+ TCosMoveArr = Array[1..COS_MAX_MOVE] Of TCosMove;
+ TCosReqArr  = Array[1..COS_MAX_REQ] Of TCosReq;
+ TCosDictArr = Array[1..18, 1..4] Of String;
+ TCosIdx     = Array[1..COS_MAX_PM] Of Integer;
+ PCosProcArr = ^TCosProcArr;
+ PCosMoveArr = ^TCosMoveArr;
+ PCosReqArr  = ^TCosReqArr;
+ PCosDictArr = ^TCosDictArr;
+
+Var
+ CosProcs   : PCosProcArr;
+ CosMoves   : PCosMoveArr;
+ CosReqs    : PCosReqArr;
+ CosDict    : PCosDictArr;
+ CosNProc   : Integer;
+ CosNMove   : Integer;
+ CosNReq    : Integer;
+ CosHPC     : LongInt;      { heures par CFP, en dixiemes }
+ CosPurpose : String[60];
+ CosScope   : String[60];
+ CosMsgExit : Boolean;      { ajoute 1 Exit pour les messages }
+ CosLang    : Byte;         { 0=FR 1=EN 2=DE 3=ES 4=IT }
+
+{ ---- Textes multilingues : 'fr|en|de|es|it' ---- }
+
+Function Tr(Const S: String): String;
+Var I, K, Want: Integer; Part: Array[1..5] Of String;
+Begin
+ For I := 1 To 5 Do Part[I] := '';
+ K := 1;
+ For I := 1 To Length(S) Do
+  If S[I] = '|' Then Begin
+   If K < 5 Then Inc(K);
+  End Else Part[K] := Part[K] + S[I];
+ Want := CosLang + 1;
+ If Part[Want] = '' Then Want := 2;
+ If Part[Want] = '' Then Want := 1;
+ Tr := Part[Want];
+End;
+
+Procedure CosDetectLang;
+Var S: String; I: Integer;
+Begin
+ S := GetEnv('LANGUAGE');
+ For I := 1 To Length(S) Do S[I] := UpCase(S[I]);
+ S := Copy(S, 1, 2);
+ CosLang := 0;
+ If S = 'EN' Then CosLang := 1;
+ If (S = 'GR') Or (S = 'DE') Then CosLang := 2;
+ If (S = 'SP') Or (S = 'ES') Then CosLang := 3;
+ If S = 'IT' Then CosLang := 4;
+End;
+
+{ ---- Gestion des processus et des mouvements ---- }
+
+Procedure CosRecalc;
+Var I, P: Integer;
+Begin
+ For I := 1 To CosNProc Do Begin
+  CosProcs^[I].Cfp := 0; CosProcs^[I].NAdd := 0;
+  CosProcs^[I].NMod := 0; CosProcs^[I].NDel := 0;
+ End;
+ For I := 1 To CosNMove Do Begin
+  P := CosMoves^[I].Proc;
+  If (P >= 1) And (P <= CosNProc) Then Begin
+   Inc(CosProcs^[P].Cfp);
+   Case CosMoves^[I].Chg Of
+    1: Inc(CosProcs^[P].NAdd);
+    2: Inc(CosProcs^[P].NMod);
+    3: Inc(CosProcs^[P].NDel);
+   End;
+  End;
+ End;
+End;
+
+Procedure CosClear;
+Begin
+ CosNProc := 0; CosNMove := 0; CosNReq := 0;
+ CosHPC := 80; CosPurpose := ''; CosScope := '';
+ CosMsgExit := True;
+End;
+
+Function CosAddProc(Const Nm: String; Task: Word; Src: Integer;
+                    IsAuto: Boolean): Integer;
+Begin
+ CosAddProc := 0;
+ If CosNProc >= COS_MAX_PROC Then Exit;
+ Inc(CosNProc);
+ FillChar(CosProcs^[CosNProc], SizeOf(TCosProc), 0);
+ CosProcs^[CosNProc].Name := Nm;
+ CosProcs^[CosNProc].TaskId := Task;
+ CosProcs^[CosNProc].Src := Src;
+ CosProcs^[CosNProc].Auto := IsAuto;
+ CosAddProc := CosNProc;
+End;
+
+Function CosMoveCount(P: Integer): Integer;
+Var I, N: Integer;
+Begin
+ N := 0;
+ For I := 1 To CosNMove Do If CosMoves^[I].Proc = P Then Inc(N);
+ CosMoveCount := N;
+End;
+
+Function CosAddMove(P: Integer; K: Byte; Const Obj: String;
+                    Chg: Byte): Integer;
+Begin
+ CosAddMove := 0;
+ If (P < 1) Or (P > CosNProc) Then Exit;
+ If CosNMove >= COS_MAX_MOVE Then Exit;
+ If CosMoveCount(P) >= COS_MAX_PM Then Exit;
+ Inc(CosNMove);
+ CosMoves^[CosNMove].Proc := P;
+ CosMoves^[CosNMove].Kind := K;
+ CosMoves^[CosNMove].Chg := Chg;
+ CosMoves^[CosNMove].Obj := Obj;
+ CosAddMove := CosNMove;
+End;
+
+{ Liste les index des mouvements du processus P (dans l'ordre) }
+Function CosMovesOf(P: Integer; Var L: TCosIdx): Integer;
+Var I, N: Integer;
+Begin
+ N := 0;
+ For I := 1 To CosNMove Do
+  If (CosMoves^[I].Proc = P) And (N < COS_MAX_PM) Then Begin
+   Inc(N); L[N] := I;
+  End;
+ CosMovesOf := N;
+End;
+
+Procedure CosDelMove(M: Integer);
+Var I: Integer;
+Begin
+ If (M < 1) Or (M > CosNMove) Then Exit;
+ For I := M To CosNMove - 1 Do CosMoves^[I] := CosMoves^[I + 1];
+ Dec(CosNMove);
+End;
+
+Procedure CosDelProc(P: Integer);
+Var I, K: Integer;
+Begin
+ If (P < 1) Or (P > CosNProc) Then Exit;
+ K := 0;
+ For I := 1 To CosNMove Do
+  If CosMoves^[I].Proc <> P Then Begin
+   Inc(K);
+   CosMoves^[K] := CosMoves^[I];
+   If CosMoves^[K].Proc > P Then Dec(CosMoves^[K].Proc);
+  End;
+ CosNMove := K;
+ For I := P To CosNProc - 1 Do CosProcs^[I] := CosProcs^[I + 1];
+ Dec(CosNProc);
+End;
+
+Procedure CosDelAutoOf(Src: Integer);
+Var P: Integer;
+Begin
+ P := CosNProc;
+ While P >= 1 Do Begin
+  If CosProcs^[P].Auto And (CosProcs^[P].Src = Src) Then CosDelProc(P);
+  Dec(P);
+ End;
+End;
+
+Procedure CosDelReq(R: Integer);
+Var I: Integer;
+Begin
+ If (R < 1) Or (R > CosNReq) Then Exit;
+ CosDelAutoOf(R);
+ For I := 1 To CosNProc Do
+  If CosProcs^[I].Src > R Then Dec(CosProcs^[I].Src);
+ For I := R To CosNReq - 1 Do CosReqs^[I] := CosReqs^[I + 1];
+ Dec(CosNReq);
+End;
+
+{ ---- Synchronisation avec les identifiants de taches ---- }
+
+Procedure CosTaskInserted(Pos: Integer);
+Var I: Integer;
+Begin
+ For I := 1 To CosNProc Do
+  If CosProcs^[I].TaskId >= Pos Then Inc(CosProcs^[I].TaskId);
+ For I := 1 To CosNReq Do
+  If CosReqs^[I].TaskId >= Pos Then Inc(CosReqs^[I].TaskId);
+End;
+
+Procedure CosTaskRemoved(Idx: Integer);
+Var I: Integer;
+Begin
+ For I := 1 To CosNProc Do Begin
+  If CosProcs^[I].TaskId = Idx Then CosProcs^[I].TaskId := 0
+  Else If CosProcs^[I].TaskId > Idx Then Dec(CosProcs^[I].TaskId);
+ End;
+ For I := 1 To CosNReq Do Begin
+  If CosReqs^[I].TaskId = Idx Then CosReqs^[I].TaskId := 0
+  Else If CosReqs^[I].TaskId > Idx Then Dec(CosReqs^[I].TaskId);
+ End;
+End;
+
+Procedure CosTaskSwapped(A, B: Integer);
+Var I: Integer;
+Begin
+ For I := 1 To CosNProc Do
+  If CosProcs^[I].TaskId = A Then CosProcs^[I].TaskId := B
+  Else If CosProcs^[I].TaskId = B Then CosProcs^[I].TaskId := A;
+ For I := 1 To CosNReq Do
+  If CosReqs^[I].TaskId = A Then CosReqs^[I].TaskId := B
+  Else If CosReqs^[I].TaskId = B Then CosReqs^[I].TaskId := A;
+End;
+
+Function CosDirect(Id: Word): LongInt;
+Var I: Integer; N: LongInt;
+Begin
+ N := 0;
+ For I := 1 To CosNProc Do
+  If CosProcs^[I].TaskId = Id Then N := N + CosProcs^[I].Cfp;
+ CosDirect := N;
+End;
+
+Function CosTotal: LongInt;
+Var I: Integer; N: LongInt;
+Begin
+ N := 0;
+ For I := 1 To CosNProc Do N := N + CosProcs^[I].Cfp;
+ CosTotal := N;
+End;
+
+Function CosKindChar(K: Byte): Char;
+Begin
+ Case K Of
+  CK_E: CosKindChar := 'E';
+  CK_X: CosKindChar := 'X';
+  CK_R: CosKindChar := 'R';
+  CK_W: CosKindChar := 'W';
+ Else CosKindChar := '?';
+ End;
+End;
+
+Function CosChgChar(C: Byte): Char;
+Begin
+ Case C Of
+  1: CosChgChar := '+';
+  2: CosChgChar := '*';
+  3: CosChgChar := '-';
+ Else CosChgChar := ' ';
+ End;
+End;
+
+{ ---- Dictionnaires de l'analyseur d'exigences ---- }
+{ Categories : 1=E 2=X 3=R 4=W 5=Creer 6=Modifier 7=Supprimer 8=Chercher }
+{ 9=Consulter/Imprimer 10=Gerer(CRUD) 11=termes vagues 12=modaux faibles }
+{ 13=acteurs 14=mots vides 15=negations 16=incomplet 17=systeme 18=dets }
+{ Un mot se termine par . pour exiger la correspondance exacte. }
+
+Procedure CosDAdd(C: Integer; Const S: String);
+Var K: Integer;
+Begin
+ For K := 1 To 4 Do
+  If Length(CosDict^[C, K]) + Length(S) + 1 <= 255 Then Begin
+   CosDict^[C, K] := CosDict^[C, K] + S + ' ';
+   Exit;
+  End;
+End;
+
+Procedure CosInitDict;
+Var I, K: Integer;
+Begin
+ For I := 1 To 18 Do For K := 1 To 4 Do CosDict^[I, K] := '';
+ { 1 : Entry }
+ CosDAdd(1, 'saisi=Saisir entre=Entrer soumet=Soumettre soumission=Soumettre');
+ CosDAdd(1, 'import=Importer recoit=Recevoir');
+ CosDAdd(1, 'recev=Recevoir telecharg=Telecharger');
+ CosDAdd(1, 'selection=Selectionner choisi=Choisir renseign=Renseigner');
+ CosDAdd(1, 'declar=Declarer demande=Demander authentif=Authentifier');
+ CosDAdd(1, 'connecte=Connecter identifi=Identifier inscri=Inscrire');
+ CosDAdd(1, 'enter=Enter input.=Input submit=Submit import=Import');
+ CosDAdd(1, 'receive=Receive upload=Upload select=Select choose=Choose');
+ CosDAdd(1, 'provide=Provide specify=Specify declare=Declare request=Request');
+ CosDAdd(1, 'login.=Log_in authenticat=Authenticate register=Register');
+ CosDAdd(1, 'eingeb=Eingeben erfass=Erfassen eingabe=Eingeben');
+ CosDAdd(1, 'introduc=Introducir ingres=Ingresar seleccion=Seleccionar');
+ CosDAdd(1, 'inserisc=Inserire immett=Immettere');
+ { 2 : Exit }
+ CosDAdd(2, 'affich=Afficher notifi=Notifier envoie=Envoyer envoy=Envoyer');
+ CosDAdd(2, 'alert=Alerter avertis=Avertir montr=Montrer present=Presenter');
+ CosDAdd(2, 'emet=Emettre transmet=Transmettre retourn=Retourner');
+ CosDAdd(2, 'renvoi=Renvoyer publi=Publier diffus=Diffuser signal=Signaler');
+ CosDAdd(2, 'display=Display show=Show notify=Notify send=Send alert=Alert');
+ CosDAdd(2, 'present=Present return=Return publish=Publish emit=Emit');
+ CosDAdd(2, 'transmit=Transmit output=Output broadcast=Broadcast email=Email');
+ CosDAdd(2, 'anzeig=Anzeigen zeig=Zeigen sende=Senden benachrichtig=Melden');
+ CosDAdd(2, 'muestr=Mostrar visualiz=Visualizar notific=Notificar envi=Enviar');
+ CosDAdd(2, 'mostr=Mostrare notific=Notificare invia=Inviare');
+ { 3 : Read }
+ CosDAdd(3, 'lire.=Lire lit.=Lire lisent.=Lire lecture=Lire charg=Charger');
+ CosDAdd(3, 'obtien=Obtenir obten=Obtenir extrai=Extraire extract=Extraire');
+ CosDAdd(3, 'recuper=Recuperer verifi=Verifier');
+ CosDAdd(3, 'valid=Valider control=Controler');
+ CosDAdd(3, 'calcul=Calculer determin=Determiner compar=Comparer');
+ CosDAdd(3, 'read.=Read retriev=Retrieve load=Load obtain=Obtain fetch=Fetch');
+ CosDAdd(3, 'verify=Verify validat=Validate check=Check calculat=Calculate');
+ CosDAdd(3, 'lookup.=Look_up lese=Lesen');
+ CosDAdd(3, 'lies.=Lesen pruf=Pruefen pruef=Pruefen');
+ CosDAdd(3, 'berechn=Berechnen leer.=Leer lee.=Leer verific=Verificar');
+ CosDAdd(3, 'legg=Leggere convalid=Convalidare');
+ { 4 : Write }
+ CosDAdd(4, 'stock=Stocker sauvegard=Sauvegarder memoris=Memoriser');
+ CosDAdd(4, 'archiv=Archiver conserv=Conserver persist=Persister');
+ CosDAdd(4, 'enregistr=Enregistrer journalis=Journaliser consign=Consigner');
+ CosDAdd(4, 'ecri=Ecrire store=Store save=Save memoriz=Memorize');
+ CosDAdd(4, 'record=Record log.=Log write=Write keep.=Keep');
+ CosDAdd(4, 'speicher=Speichern archivier=Archivieren almacen=Almacenar');
+ CosDAdd(4, 'guard=Guardar registr=Registrar');
+ CosDAdd(4, 'memorizz=Memorizzare salv=Salvare');
+ { 5 : Create }
+ CosDAdd(5, 'creer=Creer cree.=Creer creent.=Creer creation=Creer');
+ CosDAdd(5, 'ajout=Ajouter inser=Inserer create=Create add.=Add insert=Insert');
+ CosDAdd(5, 'erstell=Erstellen anleg=Anlegen hinzufu=Hinzufuegen');
+ CosDAdd(5, 'crear=Crear agreg=Agregar anad=Anadir aggiung=Aggiungere');
+ CosDAdd(5, 'creare=Creare crea.=Creare');
+ { 6 : Modify }
+ CosDAdd(6, 'modifi=Modifier edit=Editer chang=Changer corrig=Corriger');
+ CosDAdd(6, 'actualis=Actualiser renomm=Renommer deplac=Deplacer');
+ CosDAdd(6, 'remplac=Remplacer modif=Modify correct=Correct updat=Update');
+ CosDAdd(6, 'renam=Rename replac=Replace move.=Move aender=Aendern');
+ CosDAdd(6, 'andern=Aendern bearbeit=Bearbeiten aktualisier=Aktualisieren');
+ CosDAdd(6, 'modific=Modificar cambi=Cambiar actualiz=Actualizar');
+ CosDAdd(6, 'aggiorn=Aggiornare');
+ { 7 : Delete }
+ CosDAdd(7, 'supprim=Supprimer efface=Effacer effacement=Effacer');
+ CosDAdd(7, 'retir=Retirer annul=Annuler purg=Purger detruit=Detruire');
+ CosDAdd(7, 'desactiv=Desactiver delet=Delete remov=Remove erase=Erase');
+ CosDAdd(7, 'cancel=Cancel deactivat=Deactivate');
+ CosDAdd(7, 'losch=Loeschen loesch=Loeschen');
+ CosDAdd(7, 'entfern=Entfernen elimin=Eliminar borr=Borrar cancell=Cancellare');
+ CosDAdd(7, 'rimuov=Rimuovere');
+ { 8 : Search }
+ CosDAdd(8, 'recherch=Rechercher cherch=Chercher trouv=Trouver filtr=Filtrer');
+ CosDAdd(8, 'interrog=Interroger search=Search find.=Find filter=Filter');
+ CosDAdd(8, 'query.=Query queries.=Query browse=Browse such=Suchen');
+ CosDAdd(8, 'busc=Buscar encontr=Encontrar cerc=Cercare trova=Trovare');
+ { 9 : View / print }
+ CosDAdd(9, 'consult=Consulter visualis=Visualiser');
+ CosDAdd(9, 'list=Lister imprim=Imprimer');
+ CosDAdd(9, 'export=Exporter genere=Generer');
+ CosDAdd(9, 'generation=Generer produire.=Produire');
+ CosDAdd(9, 'view.=View list=List print=Print');
+ CosDAdd(9, 'generat=Generate produce.=Produce');
+ CosDAdd(9, 'report.=Report drucken=Drucken');
+ CosDAdd(9, 'druck=Drucken exportier=Exportieren');
+ CosDAdd(9, 'listar=Listar elenc=Elencare stamp=Stampare esport=Esportare');
+ { 10 : Manage }
+ CosDAdd(10, 'gere.=Gerer gerer.=Gerer gerent.=Gerer gestion=Gerer');
+ CosDAdd(10, 'administr=Administrer maintien=Maintenir maintenir.=Maintenir');
+ CosDAdd(10, 'manage=Manage administer=Administer');
+ CosDAdd(10, 'maintain=Maintain handle=Handle');
+ CosDAdd(10, 'crud.=CRUD verwalt=Verwalten gestionar=Gestionar gestir=Gestire');
+ CosDAdd(10, 'gestione=Gestire amministr=Amministrare');
+ { 11 : termes vagues ou non mesurables }
+ CosDAdd(11, 'etc rapide rapides rapidement facile facilement convivial');
+ CosDAdd(11, 'conviviale simple efficace efficacement approprie appropriee');
+ CosDAdd(11, 'adequat adequate suffisant suffisante suffisamment flexible');
+ CosDAdd(11, 'souple optimal optimale robuste performant performante');
+ CosDAdd(11, 'intuitif intuitive moderne standard autres similaire similaires');
+ CosDAdd(11, 'divers diverses plusieurs certains certaines quelques tous');
+ CosDAdd(11, 'toutes toujours jamais chaque convenable ergonomique fiable');
+ CosDAdd(11, 'securise evolutif minimal maximal acceptable raisonnable bon');
+ CosDAdd(11, 'bonne meilleur meilleure eleve faible au_besoin');
+ CosDAdd(11, 'le_cas_echeant selon_le_besoin et_ou etc');
+ CosDAdd(11, 'fast quickly quick easy');
+ CosDAdd(11, 'easily user_friendly efficient efficiently appropriate adequate');
+ CosDAdd(11, 'sufficient optimal robust intuitive modern other others');
+ CosDAdd(11, 'similar various several some all always never every each');
+ CosDAdd(11, 'as_needed as_appropriate and_or if_necessary reliable secure');
+ CosDAdd(11, 'scalable acceptable reasonable good better best high low');
+ CosDAdd(11, 'minimal maximal seamless schnell einfach benutzerfreundlich usw');
+ CosDAdd(11, 'alle immer nie rapido facil amigable siempre nunca todos');
+ CosDAdd(11, 'veloce semplice sempre mai tutti');
+ { 12 : modaux faibles }
+ CosDAdd(12, 'devrait devraient pourrait pourraient eventuellement peut_etre');
+ CosDAdd(12, 'si_possible idealement should could might may possibly');
+ CosDAdd(12, 'if_possible ideally sollte sollten');
+ CosDAdd(12, 'konnte koennte deberia podria');
+ CosDAdd(12, 'dovrebbe potrebbe');
+ { 13 : acteurs fonctionnels }
+ CosDAdd(13, 'utilisateur utilisatrice client cliente administrateur');
+ CosDAdd(13, 'administratrice admin. operateur operatrice gestionnaire');
+ CosDAdd(13, 'employe agent vendeur vendeuse caissier caissiere patient');
+ CosDAdd(13, 'eleve etudiant professeur membre visiteur abonne fournisseur');
+ CosDAdd(13, 'responsable directeur comptable technicien medecin acheteur');
+ CosDAdd(13, 'lecteur usager emprunteur bibliothecaire capteur horloge');
+ CosDAdd(13, 'user customer administrator operator manager employee clerk');
+ CosDAdd(13, 'seller cashier student teacher member visitor subscriber');
+ CosDAdd(13, 'supplier buyer reader borrower librarian sensor timer');
+ CosDAdd(13, 'benutzer anwender kunde mitarbeiter verkaufer usuario');
+ CosDAdd(13, 'cliente administrador operador gerente empleado utente');
+ CosDAdd(13, 'amministratore operatore');
+ { 14 : mots vides }
+ CosDAdd(14, 'et ou ainsi que puis ensuite pour');
+ CosDAdd(14, 'par dans en sur sous avec sans');
+ CosDAdd(14, 'vers depuis lorsque quand si afin a est sont etre doit doivent');
+ CosDAdd(14, 'peut peuvent pouvoir devoir devra');
+ CosDAdd(14, 'devront faut il elle ils elles');
+ CosDAdd(14, 'se s ne pas plus tout toute and or then to for by in on with');
+ CosDAdd(14, 'without from when if so into onto of at as is are be shall must');
+ CosDAdd(14, 'can may will should could would also not no y o e con sin por');
+ CosDAdd(14, 'para del al und oder mit ohne fur von zu im am da di per che');
+ CosDAdd(14, 'permet permettre permit allow allows able capable moyen');
+ CosDAdd(14, 'puisse puissent possible able de d any');
+ { 15 : negations }
+ CosDAdd(15, 'ne_doit_pas ne_peut_pas ne_doivent_pas must_not shall_not');
+ CosDAdd(15, 'cannot should_not ne_pas interdit not_allowed darf_nicht');
+ CosDAdd(15, 'no_debe non_deve');
+ { 16 : exigence incomplete }
+ CosDAdd(16, 'tbd tbc a_determiner a_definir to_be_defined to_be_determined');
+ CosDAdd(16, 'a_preciser to_be_confirmed offen');
+ { 17 : sujet systeme (pas un utilisateur fonctionnel) }
+ CosDAdd(17, 'systeme application logiciel systemes system software');
+ CosDAdd(17, 'sistema sistem programme programm');
+ { 18 : determinants }
+ CosDAdd(18, 'le la les l un une des du au aux ce cette ces son sa ses leur');
+ CosDAdd(18, 'leurs mon ma mes notre nos votre vos the a an this that these');
+ CosDAdd(18, 'those its their his her el los las una unos unas il lo i gli');
+ CosDAdd(18, 'uno dei delle della degli der die das den dem ein eine einen');
+ CosDAdd(18, 'einem einer');
+End;
+
+{ ---- Normalisation et recherche dans les dictionnaires ---- }
+
+Function CosFoldCh(C: Char): Char;
+Begin
+ Case Ord(C) Of
+  65..90: CosFoldCh := Chr(Ord(C) + 32);
+  131, 132, 133, 134, 142, 143, 160: CosFoldCh := 'a';
+  128, 135: CosFoldCh := 'c';
+  130, 136, 137, 138, 144: CosFoldCh := 'e';
+  139, 140, 141, 161: CosFoldCh := 'i';
+  147, 148, 149, 153, 162: CosFoldCh := 'o';
+  129, 150, 151, 154, 163: CosFoldCh := 'u';
+  164, 165: CosFoldCh := 'n';
+  152: CosFoldCh := 'y';
+  225: CosFoldCh := 's';
+ Else CosFoldCh := C;
+ End;
+End;
+
+{ Deuxieme octet d'une sequence UTF-8 commencant par $C3 }
+Function CosUtf8Ch(C: Char): Char;
+Var B: Integer;
+Begin
+ B := Ord(C);
+ If (B >= $80) And (B <= $9F) Then B := B + $20;
+ Case B Of
+  $A0..$A5: CosUtf8Ch := 'a';
+  $A7: CosUtf8Ch := 'c';
+  $A8..$AB: CosUtf8Ch := 'e';
+  $AC..$AF: CosUtf8Ch := 'i';
+  $B1: CosUtf8Ch := 'n';
+  $B2..$B6: CosUtf8Ch := 'o';
+  $B9..$BC: CosUtf8Ch := 'u';
+  $BF: CosUtf8Ch := 'y';
+ Else CosUtf8Ch := ' ';
+ End;
+End;
+
+Function CosNorm(Const S: String): String;
+Var I: Integer; R: String; C: Char;
+Begin
+ R := ' '; I := 1;
+ While I <= Length(S) Do Begin
+  C := S[I];
+  If (C = #195) And (I < Length(S)) Then Begin
+   Inc(I); C := CosUtf8Ch(S[I]);
+  End Else C := CosFoldCh(C);
+  If Not (((C >= 'a') And (C <= 'z')) Or ((C >= '0') And (C <= '9'))) Then
+   C := ' ';
+  If (C <> ' ') Or (R[Length(R)] <> ' ') Then
+   If Length(R) < 250 Then R := R + C;
+  Inc(I);
+ End;
+ If R[Length(R)] <> ' ' Then R := R + ' ';
+ CosNorm := R;
+End;
+
+Procedure CosRepl(Var S: String; Const A, B: String);
+Var P: Integer;
+Begin
+ P := Pos(A, S);
+ While (P > 0) And (Length(S) - Length(A) + Length(B) < 250) Do Begin
+  Delete(S, P, Length(A));
+  Insert(B, S, P);
+  P := Pos(A, S);
+ End;
+End;
+
+Function CosUnder(Const S: String): String;
+Var I: Integer; R: String;
+Begin
+ R := S;
+ For I := 1 To Length(R) Do If R[I] = '_' Then R[I] := ' ';
+ CosUnder := R;
+End;
+
+Function CosCap(Const S: String): String;
+Var R: String;
+Begin
+ R := S;
+ If (R <> '') And (R[1] >= 'a') And (R[1] <= 'z') Then
+  R[1] := Chr(Ord(R[1]) - 32);
+ CosCap := R;
+End;
+
+Function CosLow(Const S: String): String;
+Var I: Integer; R: String;
+Begin
+ R := S;
+ For I := 1 To Length(R) Do
+  If (R[I] >= 'A') And (R[I] <= 'Z') Then R[I] := Chr(Ord(R[I]) + 32);
+ CosLow := R;
+End;
+
+{ Mot W dans la categorie Cat ; Lab recoit l'etiquette ; Exact force }
+Function CosDictHit(Cat: Integer; Const W: String; Var Lab: String;
+                    Exact: Boolean): Boolean;
+Var K, P, Q, E: Integer; Tk, Stem: String; Ex, Ok: Boolean;
+Begin
+ CosDictHit := False; Lab := '';
+ For K := 1 To 4 Do Begin
+  P := 1;
+  While P <= Length(CosDict^[Cat, K]) Do Begin
+   Q := P;
+   While (Q <= Length(CosDict^[Cat, K])) And (CosDict^[Cat, K][Q] <> ' ') Do
+    Inc(Q);
+   Tk := Copy(CosDict^[Cat, K], P, Q - P);
+   P := Q + 1;
+   E := Pos('=', Tk);
+   If E > 0 Then Begin Stem := Copy(Tk, 1, E - 1); End
+   Else Stem := Tk;
+   Ex := Exact;
+   If (Stem <> '') And (Stem[Length(Stem)] = '.') Then Begin
+    Ex := True; Delete(Stem, Length(Stem), 1);
+   End;
+   If Stem <> '' Then Begin
+    If Ex Then Ok := (W = Stem)
+    Else Ok := Copy(W, 1, Length(Stem)) = Stem;
+    If Ok Then Begin
+     If E > 0 Then Lab := CosUnder(Copy(Tk, E + 1, Length(Tk) - E));
+     CosDictHit := True; Exit;
+    End;
+   End;
+  End;
+ End;
+End;
+
+Function CosWordIn(Cat: Integer; Const W: String): Boolean;
+Var Lab: String;
+Begin
+ CosWordIn := CosDictHit(Cat, W, Lab, True);
+End;
+
+{ Expression de la categorie Cat presente dans la phrase normalisee N }
+Function CosPhraseHit(Cat: Integer; Const N: String; Var Found: String;
+                      Var From: Integer): Boolean;
+Var K, P, Q, Cnt: Integer; Tk: String;
+Begin
+ CosPhraseHit := False;
+ Cnt := 0;
+ For K := 1 To 4 Do Begin
+  P := 1;
+  While P <= Length(CosDict^[Cat, K]) Do Begin
+   Q := P;
+   While (Q <= Length(CosDict^[Cat, K])) And (CosDict^[Cat, K][Q] <> ' ') Do
+    Inc(Q);
+   Tk := CosUnder(Copy(CosDict^[Cat, K], P, Q - P));
+   P := Q + 1;
+   Inc(Cnt);
+   If (Cnt > From) And (Tk <> '') Then
+    If Pos(' ' + Tk + ' ', N) > 0 Then Begin
+     Found := Tk; From := Cnt; CosPhraseHit := True; Exit;
+    End;
+  End;
+ End;
+End;
+
+{ ---- Constats de qualite ---- }
+
+Var
+ CosFnd  : Array[1..16] Of String[78];
+ CosFndN : Integer;
+ CosPen  : Integer;
+
+Procedure CosFind(Const Msg: String; Pen: Integer);
+Var I: Integer;
+Begin
+ For I := 1 To CosFndN Do If CosFnd[I] = Msg Then Exit;
+ If CosFndN < 16 Then Begin
+  Inc(CosFndN); CosFnd[CosFndN] := Msg;
+ End;
+ CosPen := CosPen + Pen;
+End;
+
+{ ---- Analyse d'une phrase ---- }
+
+Const
+ CosPrio: Array[1..10] Of Byte = (10, 7, 6, 5, 8, 9, 4, 3, 2, 1);
+
+Var
+ AnTok  : Array[1..60] Of String[24];
+ AnN    : Integer;
+ AnOpK  : Array[1..24] Of Byte;
+ AnOpO  : Array[1..24] Of String[30];
+ AnOpN  : Integer;
+ HitCat : Array[1..10] Of Byte;
+ HitLab : Array[1..10] Of String[24];
+ HitObj : Array[1..10] Of String[30];
+ HitN   : Integer;
+
+Function CosClassify(Const W: String; Var Lab: String): Integer;
+Var K: Integer;
+Begin
+ CosClassify := 0; Lab := '';
+ If Length(W) < 3 Then Exit;
+ For K := 1 To 10 Do
+  If CosDictHit(CosPrio[K], W, Lab, False) Then Begin
+   CosClassify := CosPrio[K]; Exit;
+  End;
+End;
+
+Function CosIsStop(Const W: String): Boolean;
+Begin
+ CosIsStop := CosWordIn(14, W) Or CosWordIn(18, W);
+End;
+
+Function CosIsGeneric(Const W: String): Boolean;
+Begin
+ CosIsGeneric := (Pos(' ' + W + ' ',
+  ' liste listes list lists rapport rapports report reports tableau table ' +
+  'fichier file donnees data informations information details detail ' +
+  'resultat resultats result results historique history liste ') > 0);
+End;
+
+{ Objet d'interet a droite du jeton I }
+Function CosObject(I: Integer): String;
+Var J, Last: Integer; R, Lab: String;
+Begin
+ R := '';
+ J := I + 1;
+ While (J <= AnN) And (J <= I + 5) And (R = '') Do Begin
+  If Not CosIsStop(AnTok[J]) Then Begin
+   R := AnTok[J]; Last := J;
+  End;
+  Inc(J);
+ End;
+ If R = '' Then Begin CosObject := '?'; Exit; End;
+ If CosIsGeneric(R) Then Begin
+  J := Last + 1;
+  If (J <= AnN) And CosIsStop(AnTok[J]) Then Begin
+   While (J <= AnN) And CosIsStop(AnTok[J]) Do Inc(J);
+   If (J <= AnN) And Not CosIsStop(AnTok[J]) Then Begin
+    R := AnTok[J]; Last := J;
+   End;
+  End;
+ End;
+ J := Last + 1;
+ If (J <= AnN) And (Length(AnTok[J]) > 2) And Not CosIsStop(AnTok[J]) Then
+  If (CosClassify(AnTok[J], Lab) = 0) And Not CosWordIn(13, AnTok[J]) And
+     Not CosWordIn(11, AnTok[J]) Then R := R + ' ' + AnTok[J];
+ CosObject := CosCap(Copy(R, 1, 30));
+End;
+
+Procedure CosOp(K: Byte; Const Obj: String);
+Var I: Integer; F: String;
+Begin
+ F := CosLow(Obj);
+ For I := 1 To AnOpN Do
+  If (AnOpK[I] = K) And (CosLow(AnOpO[I]) = F) Then Exit;
+ If AnOpN < 24 Then Begin
+  Inc(AnOpN); AnOpK[AnOpN] := K; AnOpO[AnOpN] := Copy(Obj, 1, 30);
+ End;
+End;
+
+Function CosHasOp(K: Byte): Boolean;
+Var I: Integer;
+Begin
+ CosHasOp := False;
+ For I := 1 To AnOpN Do If AnOpK[I] = K Then CosHasOp := True;
+End;
+
+Function CosReqObj: String;
+Begin
+ CosReqObj := Tr('Requete|Request|Anfrage|Solicitud|Richiesta');
+End;
+
+Function CosMsgObj: String;
+Begin
+ CosMsgObj := Tr('Message erreur/confirmation|Error/confirmation message|' +
+  'Fehler-/Bestaetigungsmeldung|Mensaje de error/confirmacion|' +
+  'Messaggio errore/conferma');
+End;
+
+Procedure CosPattern(Cat: Integer; Const Obj: String);
+Begin
+ Case Cat Of
+  1: CosOp(CK_E, Obj);
+  2: CosOp(CK_X, Obj);
+  3: CosOp(CK_R, Obj);
+  4: CosOp(CK_W, Obj);
+  5, 7: Begin CosOp(CK_E, Obj); CosOp(CK_W, Obj); End;
+  6: Begin CosOp(CK_E, Obj); CosOp(CK_R, Obj); CosOp(CK_W, Obj); End;
+  8: Begin
+      CosOp(CK_E, Tr('Criteres de recherche|Search criteria|Suchkriterien|' +
+                     'Criterios de busqueda|Criteri di ricerca'));
+      CosOp(CK_R, Obj); CosOp(CK_X, Obj);
+     End;
+  9: Begin CosOp(CK_R, Obj); CosOp(CK_X, Obj); End;
+ End;
+End;
+
+{ Cree le processus a partir de la liste d'operations courante }
+Procedure CosCommit(Const Nm, Actor: String; ReqIdx: Integer; Task: Word);
+Var P, I, K: Integer; Ord4: Array[1..4] Of Byte;
+Begin
+ P := CosAddProc(Copy(Nm, 1, 48), Task, ReqIdx, True);
+ If P = 0 Then Exit;
+ If Actor <> '' Then CosProcs^[P].FUser := Copy(Actor, 1, 28)
+ Else CosProcs^[P].FUser := '?';
+ CosProcs^[P].Trigger := Copy(Tr('Demande de |Request from |Anfrage von |' +
+  'Solicitud de |Richiesta da ') + CosProcs^[P].FUser, 1, 40);
+ Ord4[1] := CK_E; Ord4[2] := CK_R; Ord4[3] := CK_W; Ord4[4] := CK_X;
+ For K := 1 To 4 Do
+  For I := 1 To AnOpN Do
+   If AnOpK[I] = Ord4[K] Then CosAddMove(P, AnOpK[I], AnOpO[I], 0);
+End;
+
+Procedure CosCrud(Const Obj, Actor: String; ReqIdx: Integer; Task: Word);
+Begin
+ { Creer }
+ AnOpN := 0; CosOp(CK_E, Obj); CosOp(CK_W, Obj);
+ If CosMsgExit Then CosOp(CK_X, CosMsgObj);
+ CosCommit(Tr('Creer |Create |Erstellen |Crear |Creare ') + Obj, Actor,
+           ReqIdx, Task);
+ { Consulter }
+ AnOpN := 0; CosPattern(8, Obj);
+ CosCommit(Tr('Consulter |Browse |Anzeigen |Consultar |Consultare ') + Obj,
+           Actor, ReqIdx, Task);
+ { Modifier }
+ AnOpN := 0; CosPattern(6, Obj);
+ If CosMsgExit Then CosOp(CK_X, CosMsgObj);
+ CosCommit(Tr('Modifier |Modify |Aendern |Modificar |Modificare ') + Obj,
+           Actor, ReqIdx, Task);
+ { Supprimer }
+ AnOpN := 0; CosPattern(7, Obj);
+ If CosMsgExit Then CosOp(CK_X, CosMsgObj);
+ CosCommit(Tr('Supprimer |Delete |Loeschen |Eliminar |Eliminare ') + Obj,
+           Actor, ReqIdx, Task);
+End;
+
+Procedure CosTokenize(Const Sent: String);
+Var N: String; I, P: Integer;
+Begin
+ N := CosNorm(Sent);
+ CosRepl(N, ' mettre a jour ', ' modifier ');
+ CosRepl(N, ' mettent a jour ', ' modifier ');
+ CosRepl(N, ' met a jour ', ' modifier ');
+ CosRepl(N, ' mise a jour ', ' modifier ');
+ CosRepl(N, ' mis a jour ', ' modifier ');
+ CosRepl(N, ' log in ', ' login ');
+ CosRepl(N, ' look up ', ' lookup ');
+ AnN := 0; I := 2;
+ While I <= Length(N) Do Begin
+  P := I;
+  While (P <= Length(N)) And (N[P] <> ' ') Do Inc(P);
+  If (P > I) And (AnN < 60) Then Begin
+   Inc(AnN); AnTok[AnN] := Copy(N, I, P - I);
+  End;
+  I := P + 1;
+ End;
+End;
+
+Procedure CosSentence(Const Sent: String; ReqIdx: Integer; Task: Word;
+                      Gen: Boolean);
+Var N, Term, Lab, Actor, Nm, Obj, SysW: String;
+    I, K, Cat, From: Integer; HasG, Pr: Boolean;
+Begin
+ CosTokenize(Sent);
+ If AnN = 0 Then Exit;
+ N := ' ';
+ For I := 1 To AnN Do N := N + AnTok[I] + ' ';
+ If AnN > 30 Then
+  CosFind(Tr('Phrase trop longue (>30 mots)|Sentence too long (>30 words)|' +
+             'Satz zu lang (>30 Woerter)'), 5);
+ { termes vagues }
+ From := 0; K := 0;
+ While (K < 3) And CosPhraseHit(11, N, Term, From) Do Begin
+  CosFind(Tr('Terme vague ou non mesurable : |Vague or unmeasurable term: |' +
+             'Unklarer Begriff: ') + Term, 12);
+  Inc(K);
+ End;
+ From := 0;
+ If CosPhraseHit(12, N, Term, From) Then
+  CosFind(Tr('Modal faible (exigence facultative) : |Weak modal verb: |' +
+             'Schwaches Modalverb: ') + Term, 10);
+ From := 0;
+ If CosPhraseHit(15, N, Term, From) Then
+  CosFind(Tr('Exigence negative, difficile a mesurer|Negative requirement, ' +
+             'hard to measure|Negative Anforderung'), 10);
+ From := 0;
+ If CosPhraseHit(16, N, Term, From) Then
+  CosFind(Tr('Exigence incomplete : |Incomplete requirement: |' +
+             'Unvollstaendige Anforderung: ') + Term, 15);
+ { acteur fonctionnel }
+ Actor := ''; SysW := '';
+ For I := 1 To AnN Do Begin
+  If (Actor = '') And CosWordIn(13, AnTok[I]) Then Actor := CosCap(AnTok[I]);
+  If (SysW = '') And CosWordIn(17, AnTok[I]) Then SysW := AnTok[I];
+ End;
+ If (Actor = '') And (Pos(' admin ', N) > 0) Then Actor := 'Admin';
+ If Actor = '' Then
+  CosFind(Tr('Aucun utilisateur fonctionnel identifie|No functional user ' +
+             'identified|Kein funktionaler Benutzer erkannt'), 20);
+ { verbes de mouvement de donnees }
+ HitN := 0; HasG := False;
+ For I := 1 To AnN Do
+  If Not CosIsStop(AnTok[I]) And Not CosWordIn(13, AnTok[I]) Then Begin
+   Cat := CosClassify(AnTok[I], Lab);
+   If (Cat > 0) And (HitN < 10) Then Begin
+    Pr := False;
+    If (HitN > 0) And (HitCat[HitN] = Cat) And (HitLab[HitN] = Lab) Then
+     Pr := True;
+    If Not Pr Then Begin
+     Inc(HitN); HitCat[HitN] := Cat; HitLab[HitN] := Lab;
+     HitObj[HitN] := CosObject(I);
+     If Cat = 10 Then HasG := True;
+    End;
+   End;
+  End;
+ If HitN = 0 Then Begin
+  CosFind(Tr('Aucun mouvement de donnees identifie|No data movement ' +
+             'identified|Keine Datenbewegung erkannt'), 25);
+  Exit;
+ End;
+ If HitN >= 3 Then
+  CosFind(Tr('Exigence composee : |Compound requirement: |' +
+             'Zusammengesetzte Anforderung: ') + IntToStr(HitN) +
+          Tr(' actions|actions| Aktionen'), 12);
+ If HasG Then Begin
+  For I := 1 To HitN Do
+   If HitCat[I] = 10 Then Begin
+    CosFind(Tr('Verbe vague "|Vague verb "|Unklares Verb "') + HitLab[I] +
+            Tr('" : developpe en CRUD|": expanded to CRUD|' +
+               '": zu CRUD erweitert'), 15);
+    If Gen Then CosCrud(HitObj[I], Actor, ReqIdx, Task);
+   End;
+  Exit;
+ End;
+ For I := 1 To HitN Do
+  If HitObj[I] = '?' Then Begin
+   CosFind(Tr('Objet d''interet non identifie|Object of interest not ' +
+              'identified|Datenobjekt nicht erkannt'), 10);
+  End;
+ If Not Gen Then Exit;
+ AnOpN := 0;
+ For I := 1 To HitN Do
+  If (HitObj[I] <> '?') Or (HitN = 1) Then CosPattern(HitCat[I], HitObj[I]);
+ If Not CosHasOp(CK_E) Then Begin
+  { le declencheur est toujours une Entree, placee en tete }
+  CosOp(CK_E, CosReqObj);
+ End;
+ If CosMsgExit And Not CosHasOp(CK_X) Then CosOp(CK_X, CosMsgObj);
+ Obj := HitObj[1];
+ If Obj = '?' Then Obj := '';
+ Nm := HitLab[1];
+ If Nm = '' Then Nm := '?';
+ If Obj <> '' Then Nm := Nm + ' ' + CosLow(Obj);
+ CosCommit(Nm, Actor, ReqIdx, Task);
+End;
+
+{ ---- Analyse d'une exigence (plusieurs phrases possibles) ---- }
+
+Procedure CosAnalyzeReq(R: Integer; Gen: Boolean);
+Var S, Cur: String; I: Integer; C, Nx: Char;
+Begin
+ If (R < 1) Or (R > CosNReq) Then Exit;
+ If Gen Then CosDelAutoOf(R);
+ CosFndN := 0; CosPen := 0;
+ S := CosReqs^[R].Txt;
+ Cur := '';
+ For I := 1 To Length(S) Do Begin
+  C := S[I];
+  If I < Length(S) Then Nx := S[I + 1] Else Nx := ' ';
+  If ((C = '.') Or (C = ';') Or (C = '!') Or (C = '?')) And
+     (Nx = ' ') Then Begin
+   CosSentence(Cur, R, CosReqs^[R].TaskId, Gen);
+   Cur := '';
+  End Else Cur := Cur + C;
+ End;
+ If TrimStr(Cur) <> '' Then
+  CosSentence(Cur, R, CosReqs^[R].TaskId, Gen);
+ If CosPen > 100 Then CosPen := 100;
+ CosReqs^[R].Score := 100 - CosPen;
+ CosReqs^[R].Done := True;
+ If Gen Then CosRecalc;
+End;
+
+{ ---- Fichier compagnon .COS ---- }
+
+Function CosSideName(Const FName: String): String;
+Var I: Integer;
+Begin
+ I := Length(FName);
+ While (I > 0) And (FName[I] <> '.') And (FName[I] <> '\')
+       And (FName[I] <> '/') Do Dec(I);
+ If (I > 0) And (FName[I] = '.') Then
+  CosSideName := Copy(FName, 1, I - 1) + '.COS'
+ Else CosSideName := FName + '.COS';
+End;
+
+Function CosFileExists(Const Nm: String): Boolean;
+Var F: Text;
+Begin
+ Assign(F, Nm);
+ {$I-} Reset(F); {$I+}
+ If IOResult = 0 Then Begin Close(F); CosFileExists := True; End
+ Else CosFileExists := False;
+End;
+
+Function CosClean(Const S: String): String;
+Var I: Integer; R: String;
+Begin
+ R := S;
+ For I := 1 To Length(R) Do If R[I] < ' ' Then R[I] := ' ';
+ CosClean := R;
+End;
+
+Function CosField(Const L: String; N: Integer): String;
+Var I, K: Integer; R: String;
+Begin
+ K := 0; R := '';
+ For I := 1 To Length(L) Do Begin
+  If L[I] = #9 Then Begin
+   If K = N Then Break;
+   Inc(K); R := '';
+  End Else R := R + L[I];
+ End;
+ If K <> N Then R := '';
+ CosField := R;
+End;
+
+Procedure CosSave(Const FName: String);
+Var F: Text; Nm: String; I: Integer;
+Begin
+ Nm := CosSideName(FName);
+ If (CosNProc = 0) And (CosNReq = 0) Then
+  If Not CosFileExists(Nm) Then Exit;
+ Assign(F, Nm);
+ {$I-} Rewrite(F); {$I+}
+ If IOResult <> 0 Then Exit;
+ WriteLn(F, 'COSMIC1');
+ WriteLn(F, 'P', #9, CosHPC, #9, Ord(CosMsgExit), #9, CosClean(CosPurpose),
+         #9, CosClean(CosScope));
+ For I := 1 To CosNReq Do
+  WriteLn(F, 'R', #9, CosReqs^[I].TaskId, #9, CosReqs^[I].Score, #9,
+          Ord(CosReqs^[I].Done), #9, CosClean(CosReqs^[I].Txt));
+ For I := 1 To CosNProc Do
+  WriteLn(F, 'C', #9, CosClean(CosProcs^[I].Name), #9, CosProcs^[I].TaskId,
+          #9, CosClean(CosProcs^[I].Trigger), #9,
+          CosClean(CosProcs^[I].FUser), #9, Ord(CosProcs^[I].Auto), #9,
+          CosProcs^[I].Src);
+ For I := 1 To CosNMove Do
+  WriteLn(F, 'M', #9, CosMoves^[I].Proc, #9, CosMoves^[I].Kind, #9,
+          CosMoves^[I].Chg, #9, CosClean(CosMoves^[I].Obj));
+ Close(F);
+End;
+
+Procedure CosLoad(Const FName: String);
+Var F: Text; Nm, L: String; P, K: Integer; V: LongInt;
+Begin
+ Nm := CosSideName(FName);
+ If Not CosFileExists(Nm) Then Exit;
+ Assign(F, Nm);
+ {$I-} Reset(F); {$I+}
+ If IOResult <> 0 Then Exit;
+ ReadLn(F, L);
+ If Copy(L, 1, 6) <> 'COSMIC' Then Begin Close(F); Exit; End;
+ While Not Eof(F) Do Begin
+  ReadLn(F, L);
+  If L = '' Then L := ' ';
+  Case L[1] Of
+   'P': Begin
+         CosHPC := StrToIntDef(CosField(L, 1), 80);
+         CosMsgExit := CosField(L, 2) <> '0';
+         CosPurpose := Copy(CosField(L, 3), 1, 60);
+         CosScope := Copy(CosField(L, 4), 1, 60);
+        End;
+   'R': If CosNReq < COS_MAX_REQ Then Begin
+         Inc(CosNReq);
+         CosReqs^[CosNReq].TaskId := StrToIntDef(CosField(L, 1), 0);
+         CosReqs^[CosNReq].Score := StrToIntDef(CosField(L, 2), 0);
+         CosReqs^[CosNReq].Done := CosField(L, 3) = '1';
+         CosReqs^[CosNReq].Txt := Copy(CosField(L, 4), 1, 160);
+        End;
+   'C': Begin
+         V := StrToIntDef(CosField(L, 2), 0);
+         P := CosAddProc(Copy(CosField(L, 1), 1, 48), V,
+                         StrToIntDef(CosField(L, 6), 0),
+                         CosField(L, 5) = '1');
+         If P > 0 Then Begin
+          CosProcs^[P].Trigger := Copy(CosField(L, 3), 1, 40);
+          CosProcs^[P].FUser := Copy(CosField(L, 4), 1, 28);
+         End;
+        End;
+   'M': Begin
+         K := StrToIntDef(CosField(L, 2), 0);
+         CosAddMove(StrToIntDef(CosField(L, 1), 0), K,
+                    Copy(CosField(L, 4), 1, 30),
+                    StrToIntDef(CosField(L, 3), 0));
+        End;
+  End;
+ End;
+ Close(F);
+ CosRecalc;
+End;
+
+Procedure CosInit;
+Begin
+ GetMem(CosProcs, SizeOf(TCosProcArr));
+ GetMem(CosMoves, SizeOf(TCosMoveArr));
+ GetMem(CosReqs, SizeOf(TCosReqArr));
+ GetMem(CosDict, SizeOf(TCosDictArr));
+ FillChar(CosProcs^, SizeOf(TCosProcArr), 0);
+ FillChar(CosMoves^, SizeOf(TCosMoveArr), 0);
+ FillChar(CosReqs^, SizeOf(TCosReqArr), 0);
+ CosDetectLang;
+ CosInitDict;
+ CosClear;
+End;
+
 Var XmlCustIdx: Integer;
 
 Procedure InitProject;
@@ -1064,6 +2155,7 @@ Var C: PCalendar; CI: Integer;
 Begin
  FreeProject;
  FreePictures;
+ CosClear;
  FillChar(Project.Tasks, SizeOf(Project.Tasks), 0);
  FillChar(Project.Resources, SizeOf(Project.Resources), 0);
  FillChar(Project.Assignments, SizeOf(Project.Assignments), 0);
@@ -1651,8 +2743,25 @@ Begin
  Inc(ColCount); Cols[ColCount].Title := '%';     Cols[ColCount].Width :=  28; Cols[ColCount].Field := FLD_PERCENT;
 End;
 
+Function CosTaskCFP(T: PTask): LongInt;
+Var I: Integer; N: LongInt; U: PTask; Go: Boolean;
+Begin
+ CosTaskCFP := 0;
+ If (T = Nil) Or (CosNProc = 0) Then Exit;
+ N := CosDirect(T^.Id);
+ If T^.IsSummary Then Begin
+  I := T^.Id + 1; Go := True;
+  While Go And (I <= Project.TaskCount) Do Begin
+   U := Project.Tasks[I];
+   If (U = Nil) Or (U^.OutlineLv <= T^.OutlineLv) Then Go := False
+   Else Begin N := N + CosDirect(U^.Id); Inc(I); End;
+  End;
+ End;
+ CosTaskCFP := N;
+End;
+
 Function FieldStr(T: PTask; F: Byte): String;
-Var S: String; I: Integer;
+Var S: String; I: Integer; V: LongInt;
 Begin
  S := '';
  Case F Of
@@ -1694,6 +2803,11 @@ Begin
   FLD_LS:      S := ShortDateStr(T^.LateStart);
   FLD_LF:      S := ShortDateStr(T^.LateFinish);
   FLD_CRIT:    If T^.Critical Then S := 'Oui' Else S := 'Non';
+  FLD_CFP:     Begin
+   V := CosTaskCFP(T);
+   If (V > 0) And (T^.IsSummary Or Not T^.IsMilestone) Then
+    S := IntToStr(V);
+  End;
  End;
  FieldStr := S;
 End;
@@ -1840,6 +2954,61 @@ Begin
  AddMenuItem(MenuCount, 'Relever',           'Alt+Gauche', False, ACT_OUTDENT);
 
  Inc(MenuCount);
+ Menus[MenuCount].Caption := '~C~OSMIC';
+ Menus[MenuCount].Hotkey  := 'C';
+ AddMenuItem(MenuCount,
+   Tr('Processus fonctionnels...|Functional processes...|' +
+     'Funktionale Prozesse...|Procesos funcionales...|' +
+     'Processi funzionali...'),
+   '', False, ACT_COS_EDIT);
+ AddMenuItem(MenuCount,
+   Tr('Exigences...|Requirements...|Anforderungen...|' +
+     'Requisitos...|Requisiti...'),
+   '', False, ACT_COS_REQ);
+ AddMenuItem(MenuCount,
+   Tr('Analyser les exigences|Analyze requirements|' +
+     'Anforderungen analysieren|Analizar requisitos|' +
+     'Analizzare requisiti'),
+   '', False, ACT_COS_ANA);
+ AddMenuItem(MenuCount, '-', '', True, 0);
+ AddMenuItem(MenuCount,
+   Tr('Rapport de taille (CFP)|Size report (CFP)|' +
+     'Groessenbericht (CFP)|Informe de tamano|' +
+     'Rapporto dimensione'),
+   '', False, ACT_COS_RPT);
+ AddMenuItem(MenuCount,
+   Tr('Taille des changements|Size of change|Aenderungsgroesse|' +
+     'Tamano del cambio|Dimensione modifiche'),
+   '', False, ACT_COS_CHG);
+ AddMenuItem(MenuCount,
+   Tr('Qualite des exigences|Requirements quality|' +
+     'Anforderungsqualitaet|Calidad requisitos|Qualita requisiti'),
+   '', False, ACT_COS_QUAL);
+ AddMenuItem(MenuCount, '-', '', True, 0);
+ AddMenuItem(MenuCount,
+   Tr('Estimation effort/duree...|Effort/duration estimate...|' +
+     'Aufwand/Dauer schaetzen...|Estimacion esfuerzo...|' +
+     'Stima impegno...'),
+   '', False, ACT_COS_EST);
+ AddMenuItem(MenuCount,
+   Tr('Parametres COSMIC...|COSMIC settings...|' +
+     'COSMIC-Einstellungen...|Parametros COSMIC...|' +
+     'Impostazioni COSMIC...'),
+   '', False, ACT_COS_PARAM);
+ AddMenuItem(MenuCount,
+   Tr('Colonne CFP|CFP column|CFP-Spalte|Columna CFP|Colonna CFP'),
+   '', False, ACT_COS_COL);
+ AddMenuItem(MenuCount, '-', '', True, 0);
+ AddMenuItem(MenuCount,
+   Tr('Exemple COSMIC...|COSMIC sample...|COSMIC-Beispiel...|' +
+     'Ejemplo COSMIC...|Esempio COSMIC...'),
+   '', False, ACT_COS_DEMO);
+ AddMenuItem(MenuCount,
+   Tr('A propos de COSMIC...|About COSMIC...|Ueber COSMIC...|' +
+     'Acerca de COSMIC...|Informazioni su COSMIC...'),
+   '', False, ACT_COS_HELP);
+
+ Inc(MenuCount);
  Menus[MenuCount].Caption := 'Fe~n~etre';
  Menus[MenuCount].Hotkey  := 'N';
  AddMenuItem(MenuCount, 'Nouvelle fenetre', '', False, ACT_WIN_NEW);
@@ -1852,7 +3021,7 @@ Begin
  AddMenuItem(MenuCount, 'Tutoriel',         '',  False, ACT_HELP_TUTOR);
  AddMenuItem(MenuCount, '-', '', True, 0);
  AddMenuItem(MenuCount, 'A propos...',      '',  False, ACT_HELP_ABOUT);
- If RibbonMode Then Begin Menus[2].Caption:='Accu~e~il';Menus[9].Caption:='Aide';End;
+ If RibbonMode Then Begin Menus[2].Caption:='Accu~e~il';Menus[10].Caption:='Aide';End;
 End;
 
 Function MenuCaptionWidth(Const S: String): Integer;
@@ -1860,7 +3029,7 @@ Var I: Integer; T: String;
 Begin
  T := '';
  For I := 1 To Length(S) Do If S[I] <> '~' Then T := T + S[I];
- MenuCaptionWidth := TextWidth(T) + 12;
+ MenuCaptionWidth := TextWidth(T) + 8;
 End;
 
 Procedure LayoutMenus;
@@ -1904,10 +3073,11 @@ Begin
   Else If I = MenuHover Then Begin Bg := CLR_DGRAY; Fg := CLR_WHITE; End
   Else Begin Bg := CLR_MENU_BG; Fg := CLR_MENU_FG; End;
   FillBox(Menus[I].X1, MenuY1 + 1, Menus[I].X2, MenuY2 - 1, Bg);
-  DrawMenuCaption(Menus[I].X1 + 6, MenuY1 + 3, Menus[I].Caption, Fg);
+  DrawMenuCaption(Menus[I].X1 + 4, MenuY1 + 3, Menus[I].Caption, Fg);
  End;
  SetColor(CLR_MENU_FG);
- OutTextXY(SCREEN_W - TextWidth(Project.Title) - 8, MenuY1 + 3, Project.Title);
+ If Menus[MenuCount].X2 < SCREEN_W - TextWidth(Project.Title) - 12 Then
+  OutTextXY(SCREEN_W - TextWidth(Project.Title) - 8, MenuY1 + 3, Project.Title);
  ShowMouse;
 End;
 
@@ -2078,7 +3248,8 @@ Begin
   ACT_LINK,ACT_UNLINK,ACT_ZOOM_IN,ACT_ZOOM_OUT,ACT_ZOOM_FIT,ACT_SCROLL_TASK,ACT_VIEW_GANTT,ACT_VIEW_NET,
   ACT_VIEW_RES,ACT_VIEW_USAGE,ACT_VIEW_CAL,ACT_PROJ_INFO,ACT_PROPS,ACT_CUT,ACT_COPY,ACT_PASTE,ACT_TASKINFO,ACT_RES_SHEET,ACT_TOOL_BASE,
   ACT_TOOL_LEVEL,ACT_TOOL_TRACK,ACT_INS_PIC,ACT_PRINT,ACT_REPORTS,ACT_RPT_SUM,ACT_RPT_TASKS,ACT_RPT_CRIT,
-  ACT_RPT_RES,ACT_RPT_COST,ACT_RPT_MS,ACT_HELP_TOPIC,ACT_HELP_TUTOR:
+  ACT_RPT_RES,ACT_RPT_COST,ACT_RPT_MS,ACT_HELP_TOPIC,ACT_HELP_TUTOR,
+  ACT_COS_EDIT..ACT_COS_HELP:
    RibbonActionEnabled:=True;
  End;
 End;
@@ -7079,29 +8250,36 @@ Begin
 End;
 
 Function SaveProjectByExt(Const FName: String): Boolean;
-Var Ext: String;
+Var Ext: String; Ok: Boolean;
 Begin
  Ext := GetFileExt(FName);
- If      Ext = '.CSV' Then SaveProjectByExt := SaveProjectCSV(FName)
- Else If Ext = '.MPX' Then SaveProjectByExt := SaveProjectMPX(FName)
- Else If Ext = '.XML' Then SaveProjectByExt := SaveProjectXML(FName)
+ If      Ext = '.CSV' Then Ok := SaveProjectCSV(FName)
+ Else If Ext = '.MPX' Then Ok := SaveProjectMPX(FName)
+ Else If Ext = '.XML' Then Ok := SaveProjectXML(FName)
  Else If (Ext = '.MPP') Or (Ext = '.MPT') Or (Ext = '.MPD')
                           Or (Ext = '.PPM') Then
-  SaveProjectByExt := SaveProjectMPP(FName)
- Else SaveProjectByExt := False;
+  Ok := SaveProjectMPP(FName)
+ Else Ok := False;
+ If Ok Then CosSave(FName);
+ SaveProjectByExt := Ok;
 End;
 
 Function LoadProjectByExt(Const FName: String): Boolean;
-Var Ext: String;
+Var Ext: String; Ok: Boolean;
 Begin
  Ext := GetFileExt(FName);
- If      Ext = '.CSV' Then LoadProjectByExt := LoadProjectCSV(FName)
- Else If Ext = '.MPX' Then LoadProjectByExt := LoadProjectMPX(FName)
- Else If Ext = '.XML' Then LoadProjectByExt := LoadProjectXML(FName)
+ If      Ext = '.CSV' Then Ok := LoadProjectCSV(FName)
+ Else If Ext = '.MPX' Then Ok := LoadProjectMPX(FName)
+ Else If Ext = '.XML' Then Ok := LoadProjectXML(FName)
  Else If (Ext = '.MPP') Or (Ext = '.MPT') Or (Ext = '.MPD')
                           Or (Ext = '.PPM') Then
-  LoadProjectByExt := LoadProjectMPP(FName)
- Else LoadProjectByExt := False;
+  Ok := LoadProjectMPP(FName)
+ Else Ok := False;
+ If Ok Then Begin
+  CosClear;
+  CosLoad(FName);
+ End;
+ LoadProjectByExt := Ok;
 End;
 
 Procedure ActionOpen;
@@ -7302,6 +8480,11 @@ Begin
  RptAdd('  TRAVAIL (heures)');
  RptAdd('   Reel            : ' + IntToStr(ActWork));
  RptAdd('   Prevu           : ' + IntToStr(TotWork));
+ If CosNProc > 0 Then Begin
+  RptAdd('  COSMIC');
+  RptAdd('   Processus       : ' + IntToStr(CosNProc));
+  RptAdd('   Taille (CFP)    : ' + IntToStr(CosTotal));
+ End;
 End;
 
 Procedure GenReportTasks;
@@ -8344,6 +9527,7 @@ Begin
  For I := Project.TaskCount DownTo Pos Do Project.Tasks[I + 1] := Project.Tasks[I];
  Inc(Project.TaskCount);
  Project.Tasks[Pos] := T;
+ CosTaskInserted(Pos);
  For I := 1 To Project.TaskCount Do Begin
   U := Project.Tasks[I];
   If U = Nil Then Continue;
@@ -8363,6 +9547,7 @@ Begin
  For I := Idx To Project.TaskCount - 1 Do Project.Tasks[I] := Project.Tasks[I + 1];
  Project.Tasks[Project.TaskCount] := Nil;
  Dec(Project.TaskCount);
+ CosTaskRemoved(Idx);
  For I := 1 To Project.TaskCount Do Begin
   U := Project.Tasks[I];
   If U = Nil Then Continue;
@@ -8663,6 +9848,7 @@ Begin
  If Project.Tasks[B] = Nil Then Exit;
  Project.Tasks[A] := Project.Tasks[B];
  Project.Tasks[B] := T;
+ CosTaskSwapped(A, B);
  For I := 1 To Project.TaskCount Do Begin
   U := Project.Tasks[I];
   If U = Nil Then Continue;
@@ -8836,6 +10022,7 @@ Begin
   FLD_LS:     Begin Title := 'Debut tard'; W := 60; End;
   FLD_LF:     Begin Title := 'Fin tard'; W := 56; End;
   FLD_CRIT:   Begin Title := 'Critique'; W := 52; End;
+  FLD_CFP:    Begin Title := 'CFP'; W := 40; End;
  Else Title := '?';
  End;
 End;
@@ -8918,6 +10105,1272 @@ Begin
 End;
 
 { ---- Diagramme de Gantt : defilement ---- }
+
+{ ====================================================================== }
+{   COSMIC : outils d'interface, rapports, estimation                    }
+{ ====================================================================== }
+
+Type
+ TCosBtn = Record
+  X1, Y1, X2, Y2 : Integer;
+  Id             : Integer;
+ End;
+
+Var
+ CosBtn  : Array[1..20] Of TCosBtn;
+ CosBtnN : Integer;
+
+Procedure CosBtnAdd(Var X: Integer; Y, Id: Integer; Const Cap: String);
+Var W: Integer;
+Begin
+ W := TextWidth(Cap) + 14;
+ DlgBtn(X, Y, X + W, Y + 18, Cap, False, False);
+ If CosBtnN < 20 Then Begin
+  Inc(CosBtnN);
+  CosBtn[CosBtnN].X1 := X; CosBtn[CosBtnN].Y1 := Y;
+  CosBtn[CosBtnN].X2 := X + W; CosBtn[CosBtnN].Y2 := Y + 18;
+  CosBtn[CosBtnN].Id := Id;
+ End;
+ X := X + W + 5;
+End;
+
+Function CosBtnAt(X, Y: LongInt): Integer;
+Var I: Integer;
+Begin
+ CosBtnAt := 0;
+ For I := 1 To CosBtnN Do
+  If InRect(X, Y, CosBtn[I].X1, CosBtn[I].Y1, CosBtn[I].X2, CosBtn[I].Y2) Then
+   CosBtnAt := CosBtn[I].Id;
+End;
+
+{ Question Oui/Non }
+Function CosAsk(Const Title, Msg1, Msg2: String): Boolean;
+Var X1, Y1, X2, Y2: Integer; K: Char; Done, Res: Boolean;
+Begin
+ X1 := 110; Y1 := 170; X2 := 530; Y2 := 290;
+ HideMouse;
+ DlgFrame(X1, Y1, X2, Y2, Title);
+ DlgLabel(X1 + 14, Y1 + 34, Msg1);
+ DlgLabel(X1 + 14, Y1 + 50, Msg2);
+ DlgBtn(X2 - 180, Y2 - 34, X2 - 110, Y2 - 10,
+        Tr('Oui|Yes|Ja|Si|Si'), False, True);
+ DlgBtn(X2 - 100, Y2 - 34, X2 - 30, Y2 - 10,
+        Tr('Non|No|Nein|No|No'), False, False);
+ ShowMouse;
+ Done := False; Res := False;
+ Repeat
+  UpdateMouse;
+  If KeyPressed Then Begin
+   K := UpCase(ReadKey);
+   If K = #0 Then ReadKey
+   Else If (K = #13) Or (K = 'O') Or (K = 'Y') Or (K = 'J') Or (K = 'S') Then
+    Begin Res := True; Done := True; End
+   Else If (K = #27) Or (K = 'N') Then Done := True;
+  End;
+  If LeftPressed Then Begin
+   If InRect(Mouse.X, Mouse.Y, X2 - 180, Y2 - 34, X2 - 110, Y2 - 10) Then
+    Begin Res := True; Done := True; End
+   Else If InRect(Mouse.X, Mouse.Y, X2 - 100, Y2 - 34, X2 - 30, Y2 - 10) Then
+    Done := True;
+  End;
+  Delay(10);
+ Until Done;
+ NeedFullRedraw := True;
+ CosAsk := Res;
+End;
+
+{ Dixiemes -> texte }
+Function CosTenths(V: LongInt): String;
+Begin
+ CosTenths := IntToStr(V Div 10) + ',' + IntToStr(V Mod 10);
+End;
+
+Function CosParseTenths(Const S: String; Var V: LongInt): Boolean;
+Var I, P: Integer; A, B: String; X, Y: LongInt; C1, C2: Integer;
+Begin
+ A := ''; B := ''; P := 0;
+ For I := 1 To Length(S) Do
+  If (S[I] = ',') Or (S[I] = '.') Then P := I
+  Else If P = 0 Then A := A + S[I] Else B := B + S[I];
+ If A = '' Then A := '0';
+ B := Copy(B + '0', 1, 1);
+ Val(A, X, C1); Val(B, Y, C2);
+ CosParseTenths := (C1 = 0) And (C2 = 0) And (X >= 0) And (X < 10000);
+ V := X * 10 + Y;
+End;
+
+Function CosTaskName(Id: Word): String;
+Var I: Integer;
+Begin
+ CosTaskName := '';
+ I := FindTaskByIdField(Id);
+ If I > 0 Then CosTaskName := Project.Tasks[I]^.Name;
+End;
+
+Function CosCountKind(P: Integer; K: Byte): Integer;
+Var I, N: Integer;
+Begin
+ N := 0;
+ For I := 1 To CosNMove Do
+  If (CosMoves^[I].Proc = P) And (CosMoves^[I].Kind = K) Then Inc(N);
+ CosCountKind := N;
+End;
+
+Procedure CosWrap(Const Pre, S: String; W: Integer);
+Var Rest, Line, Wd, Ind: String; I: Integer;
+Begin
+ Rest := S + ' '; Line := Pre; Ind := '';
+ For I := 1 To Length(Pre) Do Ind := Ind + ' ';
+ Wd := '';
+ For I := 1 To Length(Rest) Do Begin
+  If Rest[I] = ' ' Then Begin
+   If Length(Line) + Length(Wd) + 1 > W Then Begin
+    RptAdd(Line); Line := Ind;
+   End;
+   If (Length(Line) > Length(Ind)) And (Length(Line) > 0) Then
+    If Line <> Pre Then Line := Line + ' ';
+   Line := Line + Wd; Wd := '';
+  End Else Wd := Wd + Rest[I];
+ End;
+ If Length(Line) > Length(Ind) Then RptAdd(Line);
+End;
+
+Procedure CosRptHeader(Const Title: String);
+Begin
+ GenReportHeader(Title);
+ RptAdd('  Methode : COSMIC (ISO/IEC 19761)   1 CFP = 1 ' +
+        Tr('mouvement de donnees|data movement|Datenbewegung|' +
+           'movimiento de datos|movimento di dati'));
+ If CosPurpose <> '' Then
+  RptAdd('  ' + Tr('But|Purpose|Zweck|Proposito|Scopo') + ' : ' + CosPurpose);
+ If CosScope <> '' Then
+  RptAdd('  ' + Tr('Portee|Scope|Umfang|Alcance|Ambito') + ' : ' + CosScope);
+ RptAdd('');
+End;
+
+{ ---- Rapport de taille ---- }
+
+Procedure CosGenSize;
+Var I, J, N, Mx, Bar, Incomplete, Unlinked: Integer; T: PTask;
+    Ne, Nx, Nr, Nw: LongInt; Earned, Tot: LongInt; L: TCosIdx; S: String;
+    Dup: Boolean; K, M: Integer;
+Begin
+ CosRecalc;
+ CosRptHeader(Tr('TAILLE FONCTIONNELLE COSMIC|COSMIC FUNCTIONAL SIZE|' +
+                 'COSMIC FUNKTIONALE GROESSE|TAMANO FUNCIONAL COSMIC|' +
+                 'DIMENSIONE FUNZIONALE COSMIC'));
+ If CosNProc = 0 Then Begin
+  RptAdd('  ' + Tr('Aucun processus fonctionnel defini.|' +
+                   'No functional process defined.|' +
+                   'Kein funktionaler Prozess definiert.'));
+  Exit;
+ End;
+ RptAdd('  #   ' + PadRight(Tr('Processus fonctionnel|Functional process|' +
+        'Funktionaler Prozess'), 26) + '  E  X  R  W  CFP  ' +
+        Tr('Tache|Task|Task'));
+ RptSep('-', 70);
+ Ne := 0; Nx := 0; Nr := 0; Nw := 0; Mx := 1;
+ Incomplete := 0; Unlinked := 0;
+ For I := 1 To CosNProc Do Begin
+  Ne := Ne + CosCountKind(I, CK_E); Nx := Nx + CosCountKind(I, CK_X);
+  Nr := Nr + CosCountKind(I, CK_R); Nw := Nw + CosCountKind(I, CK_W);
+  If CosProcs^[I].Cfp > Mx Then Mx := CosProcs^[I].Cfp;
+  If CosProcs^[I].Cfp < 2 Then Inc(Incomplete);
+  If CosProcs^[I].TaskId = 0 Then Inc(Unlinked);
+  S := PadLeft(IntToStr(I), 3) + '  ' + PadRight(CosProcs^[I].Name, 26) +
+       PadLeft(IntToStr(CosCountKind(I, CK_E)), 3) +
+       PadLeft(IntToStr(CosCountKind(I, CK_X)), 3) +
+       PadLeft(IntToStr(CosCountKind(I, CK_R)), 3) +
+       PadLeft(IntToStr(CosCountKind(I, CK_W)), 3) +
+       PadLeft(IntToStr(CosProcs^[I].Cfp), 5);
+  If CosProcs^[I].TaskId > 0 Then
+   S := S + '  #' + IntToStr(CosProcs^[I].TaskId);
+  RptAdd(S);
+ End;
+ RptSep('-', 70);
+ RptAdd(PadRight('  TOTAL', 31) + PadLeft(IntToStr(Ne), 3) +
+        PadLeft(IntToStr(Nx), 3) + PadLeft(IntToStr(Nr), 3) +
+        PadLeft(IntToStr(Nw), 3) + PadLeft(IntToStr(CosTotal), 5) + ' CFP');
+ RptAdd('');
+ RptAdd('  ' + Tr('Processus|Processes|Prozesse') + ' : ' +
+        IntToStr(CosNProc) + '   ' + Tr('Moyenne|Average|Mittel') + ' : ' +
+        CosTenths((CosTotal * 10) Div CosNProc) + ' CFP/' +
+        Tr('processus|process|Prozess'));
+ RptAdd('  ' + Tr('Effort estime|Estimated effort|Geschaetzter Aufwand') +
+        ' : ' + CosTenths(CosTotal * CosHPC) + ' h  (' +
+        CosTenths(CosHPC) + ' h/CFP)');
+ RptAdd('');
+ RptAdd('  ' + Tr('HISTOGRAMME|HISTOGRAM|HISTOGRAMM'));
+ For I := 1 To CosNProc Do Begin
+  Bar := (CosProcs^[I].Cfp * 36) Div Mx;
+  If (Bar = 0) And (CosProcs^[I].Cfp > 0) Then Bar := 1;
+  S := '';
+  For J := 1 To Bar Do S := S + '#';
+  RptAdd(PadLeft(IntToStr(I), 4) + ' ' + PadRight(S, 36) + ' ' +
+         IntToStr(CosProcs^[I].Cfp));
+ End;
+ RptAdd('');
+ { par tache }
+ Tot := 0;
+ For I := 1 To Project.TaskCount Do
+  If (Project.Tasks[I] <> Nil) And (CosTaskCFP(Project.Tasks[I]) > 0) Then
+   Tot := Tot + 1;
+ If Tot > 0 Then Begin
+  RptAdd('  ' + Tr('PAR TACHE DU PROJET|BY PROJECT TASK|PRO PROJEKTAUFGABE'));
+  RptSep('-', 70);
+  Earned := 0;
+  For I := 1 To Project.TaskCount Do Begin
+   T := Project.Tasks[I];
+   If T <> Nil Then Begin
+    N := CosTaskCFP(T);
+    If N > 0 Then Begin
+     S := '';
+     For J := 2 To T^.OutlineLv Do S := S + ' ';
+     RptAdd(PadLeft(IntToStr(T^.Id), 4) + ' ' +
+            PadRight(S + T^.Name, 34) + PadLeft(IntToStr(N), 5) + ' CFP ' +
+            PadLeft(IntToStr(T^.PercentDone), 3) + '%');
+     If Not T^.IsSummary Then
+      Earned := Earned + (CosDirect(T^.Id) * T^.PercentDone);
+    End;
+   End;
+  End;
+  RptAdd('');
+  RptAdd('  ' + Tr('CFP realises (valeur acquise)|CFP delivered (earned ' +
+         'value)|Gelieferte CFP') + ' : ' + IntToStr(Earned Div 100) +
+         ' / ' + IntToStr(CosTotal));
+  RptAdd('');
+ End;
+ { controles }
+ RptAdd('  ' + Tr('CONTROLES|CHECKS|PRUEFUNGEN'));
+ If Incomplete > 0 Then
+  RptAdd('   ! ' + IntToStr(Incomplete) + ' ' +
+         Tr('processus avec moins de 2 mouvements|process(es) with fewer ' +
+            'than 2 movements|Prozess(e) mit weniger als 2 Bewegungen'));
+ If Unlinked > 0 Then
+  RptAdd('   ! ' + IntToStr(Unlinked) + ' ' +
+         Tr('processus non lies a une tache|process(es) not linked to a ' +
+            'task|Prozess(e) ohne Aufgabe'));
+ For I := 1 To CosNProc Do Begin
+  If CosCountKind(I, CK_E) = 0 Then
+   RptAdd('   ! #' + IntToStr(I) + ' ' + Tr('sans Entree (declencheur)|' +
+          'has no Entry (trigger)|ohne Eingabe (Ausloeser)'));
+  If (CosCountKind(I, CK_X) + CosCountKind(I, CK_W)) = 0 Then
+   RptAdd('   ! #' + IntToStr(I) + ' ' + Tr('sans Sortie ni Ecriture|' +
+          'has no Exit or Write|ohne Ausgabe oder Schreiben'));
+  N := CosMovesOf(I, L);
+  Dup := False;
+  For J := 1 To N Do
+   For K := J + 1 To N Do Begin
+    M := L[J];
+    If (CosMoves^[M].Kind = CosMoves^[L[K]].Kind) And
+       (CosLow(CosMoves^[M].Obj) = CosLow(CosMoves^[L[K]].Obj)) Then
+     Dup := True;
+   End;
+  If Dup Then
+   RptAdd('   ! #' + IntToStr(I) + ' ' + Tr('mouvement en double|' +
+          'duplicate movement|doppelte Bewegung'));
+ End;
+ If (Incomplete = 0) And (Unlinked = 0) Then
+  RptAdd('   ' + Tr('Aucune anomalie.|No anomaly.|Keine Auffaelligkeit.'));
+End;
+
+{ ---- Rapport des changements ---- }
+
+Procedure CosGenChange;
+Var I, J, N, Ta, Tm, Td: Integer; L: TCosIdx; S: String;
+Begin
+ CosRecalc;
+ CosRptHeader(Tr('TAILLE DES CHANGEMENTS COSMIC|COSMIC SIZE OF CHANGE|' +
+                 'COSMIC AENDERUNGSGROESSE'));
+ RptAdd('  ' + Tr('Legende : + ajoute  * modifie  - supprime|' +
+                  'Legend: + added  * modified  - deleted|' +
+                  'Legende: + neu  * geaendert  - geloescht'));
+ RptAdd('');
+ Ta := 0; Tm := 0; Td := 0;
+ For I := 1 To CosNProc Do Begin
+  Ta := Ta + CosProcs^[I].NAdd; Tm := Tm + CosProcs^[I].NMod;
+  Td := Td + CosProcs^[I].NDel;
+  If CosProcs^[I].NAdd + CosProcs^[I].NMod + CosProcs^[I].NDel > 0 Then Begin
+   RptAdd(PadLeft(IntToStr(I), 3) + '  ' + CosProcs^[I].Name);
+   N := CosMovesOf(I, L);
+   For J := 1 To N Do
+    If CosMoves^[L[J]].Chg > 0 Then
+     RptAdd('       ' + CosChgChar(CosMoves^[L[J]].Chg) + ' ' +
+            CosKindChar(CosMoves^[L[J]].Kind) + ' ' + CosMoves^[L[J]].Obj);
+   S := '       ' + Tr('Changement|Change|Aenderung') + ' : ' +
+        IntToStr(CosProcs^[I].NAdd + CosProcs^[I].NMod +
+                 CosProcs^[I].NDel) + ' CFP';
+   RptAdd(S);
+   RptAdd('');
+  End;
+ End;
+ RptSep('-', 70);
+ RptAdd('  ' + Tr('Mouvements ajoutes|Added movements|Neue Bewegungen') +
+        '      : ' + IntToStr(Ta));
+ RptAdd('  ' + Tr('Mouvements modifies|Modified movements|' +
+        'Geaenderte Bewegungen') + '    : ' + IntToStr(Tm));
+ RptAdd('  ' + Tr('Mouvements supprimes|Deleted movements|' +
+        'Geloeschte Bewegungen') + '   : ' + IntToStr(Td));
+ RptAdd('  ' + Tr('TAILLE DU CHANGEMENT|SIZE OF CHANGE|AENDERUNGSGROESSE') +
+        ' : ' + IntToStr(Ta + Tm + Td) + ' CFP');
+ RptAdd('  ' + Tr('Taille totale|Total size|Gesamtgroesse') +
+        '            : ' + IntToStr(CosTotal) + ' CFP');
+End;
+
+{ ---- Rapport de qualite des exigences ---- }
+
+Procedure CosGenQuality;
+Var I, J, Sum, NBad, Mn, NP, NC: Integer; S: String;
+Begin
+ CosRptHeader(Tr('QUALITE DES EXIGENCES (ScopeMaster)|REQUIREMENTS QUALITY ' +
+                 '(ScopeMaster)|ANFORDERUNGSQUALITAET'));
+ If CosNReq = 0 Then Begin
+  RptAdd('  ' + Tr('Aucune exigence saisie.|No requirement entered.|' +
+                   'Keine Anforderung erfasst.'));
+  Exit;
+ End;
+ Sum := 0; NBad := 0; Mn := 100;
+ For I := 1 To CosNReq Do Begin
+  CosAnalyzeReq(I, False);
+  Sum := Sum + CosReqs^[I].Score;
+  If CosReqs^[I].Score < Mn Then Mn := CosReqs^[I].Score;
+  If CosFndN > 0 Then Inc(NBad);
+  S := 'R' + IntToStr(I) + '  Q=' + IntToStr(CosReqs^[I].Score);
+  If CosReqs^[I].TaskId > 0 Then S := S + '  #' + IntToStr(CosReqs^[I].TaskId);
+  RptAdd(S);
+  CosWrap('    ', CosReqs^[I].Txt, 70);
+  For J := 1 To CosFndN Do CosWrap('    ! ', CosFnd[J], 70);
+  NP := 0; NC := 0;
+  For J := 1 To CosNProc Do
+   If CosProcs^[J].Src = I Then Begin
+    Inc(NP); NC := NC + CosProcs^[J].Cfp;
+   End;
+  If NP > 0 Then
+   RptAdd('    => ' + IntToStr(NP) + ' ' +
+          Tr('processus, |process(es), |Prozess(e), ') + IntToStr(NC) +
+          ' CFP');
+  RptAdd('');
+ End;
+ RptSep('-', 70);
+ RptAdd('  ' + Tr('Score moyen|Average score|Mittlere Bewertung') + ' : ' +
+        IntToStr(Sum Div CosNReq) + ' / 100   (min ' + IntToStr(Mn) + ')');
+ RptAdd('  ' + Tr('Exigences avec constats|Requirements with findings|' +
+        'Anforderungen mit Befunden') + ' : ' + IntToStr(NBad) + ' / ' +
+        IntToStr(CosNReq));
+End;
+
+{ ---- Aide ---- }
+
+Procedure CosGenHelp;
+Begin
+ CosRptHeader(Tr('A PROPOS DE COSMIC|ABOUT COSMIC|UEBER COSMIC'));
+ CosWrap('  ', Tr('COSMIC (Common Software Measurement International ' +
+  'Consortium, ISO/IEC 19761) mesure la taille fonctionnelle d''un logiciel ' +
+  'a partir de ses exigences, sans tenir compte de la technologie.|' +
+  'COSMIC (Common Software Measurement International Consortium, ISO/IEC ' +
+  '19761) measures the functional size of software from its requirements, ' +
+  'independently of the technology.'), 70);
+ RptAdd('');
+ CosWrap('  ', Tr('Un processus fonctionnel est declenche par un utilisateur ' +
+  'fonctionnel. Chaque mouvement de donnees vaut 1 CFP : Entree (E) vers ' +
+  'le processus, Sortie (X) hors du processus, Lecture (R) et Ecriture (W) ' +
+  'dans le stockage permanent. Taille = nombre de mouvements.|' +
+  'A functional process is triggered by a functional user. Each data ' +
+  'movement is worth 1 CFP: Entry (E) into the process, Exit (X) out of ' +
+  'it, Read (R) and Write (W) on persistent storage. Size = number of ' +
+  'movements.'), 70);
+ RptAdd('');
+ CosWrap('  ', Tr('Dans l''esprit de ScopeMaster, l''analyse des exigences ' +
+  'detecte les termes vagues, les modaux faibles, les verbes ambigus ' +
+  '(gerer = CRUD) et propose les processus et mouvements de donnees.|' +
+  'In the spirit of ScopeMaster, requirement analysis detects vague terms, ' +
+  'weak modals and ambiguous verbs (manage = CRUD) and proposes the ' +
+  'processes and data movements.'), 70);
+ RptAdd('');
+ RptAdd('  ' + Tr('FLUX DE TRAVAIL|WORKFLOW|ABLAUF'));
+ RptAdd('   1. ' + Tr('COSMIC > Exigences : saisir ou importer (.TXT)|' +
+        'COSMIC > Requirements: enter or import (.TXT)'));
+ RptAdd('   2. ' + Tr('Analyser : processus et mouvements generes|' +
+        'Analyze: processes and movements generated'));
+ RptAdd('   3. ' + Tr('Corriger dans Processus fonctionnels|' +
+        'Fix them in Functional processes'));
+ RptAdd('   4. ' + Tr('Lier chaque processus a une tache du projet|' +
+        'Link each process to a project task'));
+ RptAdd('   5. ' + Tr('Estimation : CFP x h/CFP = travail et duree|' +
+        'Estimate: CFP x h/CFP = work and duration'));
+ RptAdd('   6. ' + Tr('Colonne CFP dans la grille, rapports, changements|' +
+        'CFP column in the grid, reports, size of change'));
+ RptAdd('');
+ RptAdd('  ' + Tr('Fichier compagnon : <projet>.COS|Companion file: ' +
+        '<project>.COS'));
+End;
+
+{ ---- Estimation : CFP -> travail et duree ---- }
+
+Procedure CosApplyEstimate;
+Var I: Integer; T: PTask; N, Hrs, Days: LongInt; Cnt: Integer;
+Begin
+ Cnt := 0;
+ For I := 1 To Project.TaskCount Do Begin
+  T := Project.Tasks[I];
+  If (T <> Nil) And Not T^.IsSummary Then Begin
+   N := CosDirect(T^.Id);
+   If N > 0 Then Begin
+    T^.Work := N * CosHPC;
+    Hrs := (T^.Work + 9) Div 10;
+    If Project.HoursPerDay < 1 Then Days := Hrs
+    Else Days := (Hrs + Project.HoursPerDay - 1) Div Project.HoursPerDay;
+    If Days < 1 Then Days := 1;
+    T^.Duration := Days * 10;
+    T^.IsMilestone := False;
+    UpdateActualsFromPercent(T);
+    Inc(Cnt);
+   End;
+  End;
+ End;
+ CPMRecompute;
+ Project.Dirty := True;
+ NeedFullRedraw := True;
+ StatusMsg := 'COSMIC : ' + IntToStr(Cnt) + ' ' +
+              Tr('taches mises a jour|tasks updated|Aufgaben aktualisiert');
+End;
+
+Procedure DoCosParams;
+Var S: String; V: LongInt;
+Begin
+ S := CosTenths(CosHPC);
+ If InputDlg('COSMIC', Tr('Productivite (heures par CFP) :|Productivity ' +
+    '(hours per CFP):|Produktivitaet (Stunden pro CFP):'), S, 8) Then
+  If CosParseTenths(S, V) And (V > 0) Then CosHPC := V;
+ S := CosPurpose;
+ If InputDlg('COSMIC', Tr('But de la mesure :|Purpose of the measurement:|' +
+    'Zweck der Messung:'), S, 60) Then CosPurpose := S;
+ S := CosScope;
+ If InputDlg('COSMIC', Tr('Portee de la mesure :|Scope of the measurement:|' +
+    'Umfang der Messung:'), S, 60) Then CosScope := S;
+ If CosAsk('COSMIC', Tr('Ajouter 1 Sortie (X) pour les messages d''erreur|' +
+    'Add 1 Exit (X) for error/confirmation messages|' +
+    'Eine Ausgabe (X) fuer Meldungen hinzufuegen'),
+    Tr('aux processus generes automatiquement ?|' +
+       'to automatically generated processes?|' +
+       'zu automatisch erzeugten Prozessen?')) Then CosMsgExit := True
+ Else CosMsgExit := False;
+ Project.Dirty := True;
+ NeedFullRedraw := True;
+End;
+
+Procedure DoCosEstimate;
+Var X1, Y1, X2, Y2, X, Id: Integer; K: Char; Done, Dirty: Boolean;
+    S: String; V, Tot, Linked: LongInt;
+
+ Procedure Paint;
+ Var Y, I: Integer;
+ Begin
+  Tot := CosTotal; Linked := 0;
+  For I := 1 To CosNProc Do
+   If CosProcs^[I].TaskId > 0 Then Linked := Linked + CosProcs^[I].Cfp;
+  HideMouse;
+  DlgFrame(X1, Y1, X2, Y2,
+           Tr('COSMIC - Estimation|COSMIC - Estimation|COSMIC - Schaetzung'));
+  Y := Y1 + 30;
+  DlgLabel(X1 + 16, Y, Tr('Taille totale|Total size|Gesamtgroesse') + ' : ' +
+           IntToStr(Tot) + ' CFP');
+  Y := Y + 16;
+  DlgLabel(X1 + 16, Y, Tr('Taille liee a des taches|Size linked to tasks|' +
+           'Mit Aufgaben verknuepft') + ' : ' + IntToStr(Linked) + ' CFP');
+  Y := Y + 16;
+  DlgLabel(X1 + 16, Y, Tr('Productivite|Productivity|Produktivitaet') +
+           ' : ' + CosTenths(CosHPC) + ' h/CFP');
+  Y := Y + 16;
+  DlgLabel(X1 + 16, Y, Tr('Effort total|Total effort|Gesamtaufwand') + ' : ' +
+           CosTenths(Tot * CosHPC) + ' h');
+  Y := Y + 16;
+  If Project.HoursPerDay > 0 Then
+   V := (Tot * CosHPC) Div Project.HoursPerDay
+  Else V := 0;
+  DlgLabel(X1 + 16, Y, Tr('Soit|That is|Das sind') + ' ' + CosTenths(V) +
+           ' ' + Tr('jours-personne|person-days|Personentage') + ' (' +
+           IntToStr(Project.HoursPerDay) + ' h/' + Tr('j|d|T') + ')');
+  Y := Y + 24;
+  DlgLabel(X1 + 16, Y, Tr('Appliquer : Travail = CFP x h/CFP ; Duree = ' +
+           'Travail / h par jour|Apply: Work = CFP x h/CFP; Duration = ' +
+           'Work / h per day'));
+  CosBtnN := 0; X := X1 + 16;
+  CosBtnAdd(X, Y2 - 34, 1, Tr('Productivite...|Productivity...|' +
+            'Produktivitaet...'));
+  CosBtnAdd(X, Y2 - 34, 2, Tr('Appliquer aux taches|Apply to tasks|' +
+            'Auf Aufgaben anwenden'));
+  CosBtnAdd(X, Y2 - 34, 3, Tr('Fermer|Close|Schliessen'));
+  ShowMouse;
+ End;
+
+Begin
+ X1 := 40; Y1 := 150; X2 := 600; Y2 := 330;
+ Done := False; Dirty := True; Id := 0;
+ Repeat
+  If Dirty Then Begin Paint; Dirty := False; End;
+  UpdateMouse; Id := 0;
+  If KeyPressed Then Begin
+   K := ReadKey;
+   If K = #0 Then ReadKey
+   Else If K = #27 Then Id := 3
+   Else If (K = 'p') Or (K = 'P') Then Id := 1
+   Else If (K = 'a') Or (K = 'A') Or (K = #13) Then Id := 2;
+  End;
+  If LeftPressed Then Id := CosBtnAt(Mouse.X, Mouse.Y);
+  Case Id Of
+   1: Begin
+       S := CosTenths(CosHPC);
+       If InputDlg('COSMIC', Tr('Productivite (heures par CFP) :|' +
+          'Productivity (hours per CFP):|Produktivitaet (Stunden pro CFP):'),
+          S, 8) Then
+        If CosParseTenths(S, V) And (V > 0) Then Begin
+         CosHPC := V; Project.Dirty := True;
+        End;
+       Dirty := True;
+      End;
+   2: Begin
+       If CosAsk('COSMIC', Tr('Remplacer le travail et la duree des taches|' +
+          'Overwrite the work and duration of the tasks|' +
+          'Arbeit und Dauer der Aufgaben ueberschreiben'),
+          Tr('liees a des processus COSMIC ?|linked to COSMIC processes?|' +
+          'die mit COSMIC-Prozessen verknuepft sind?')) Then Begin
+        CosApplyEstimate;
+        Done := True;
+       End Else Dirty := True;
+      End;
+   3: Done := True;
+  End;
+  Delay(10);
+ Until Done;
+ NeedFullRedraw := True;
+End;
+
+{ ---- Dialogue des exigences ---- }
+
+Procedure DoCosReqs;
+Var X1, Y1, X2, Y2, X, Sel, Top, Id, Rows, I, J, Cnt, Ty: Integer;
+    K, K2: Char; Done, Dirty: Boolean; S, FName: String; F: Text; Filt: Integer;
+    Tid: LongInt;
+
+ Procedure Fit;
+ Begin
+  If CosNReq = 0 Then Sel := 0
+  Else Begin
+   If Sel < 1 Then Sel := 1;
+   If Sel > CosNReq Then Sel := CosNReq;
+  End;
+  If Sel > 0 Then Begin
+   If Sel <= Top Then Top := Sel - 1;
+   If Sel > Top + Rows Then Top := Sel - Rows;
+  End;
+  If Top < 0 Then Top := 0;
+ End;
+
+ Procedure Paint;
+ Var Row, Y, I, J: Integer; Sc: String;
+ Begin
+  HideMouse;
+  DlgFrame(X1, Y1, X2, Y2, Tr('COSMIC - Exigences|COSMIC - Requirements|' +
+           'COSMIC - Anforderungen') + ' (' + IntToStr(CosNReq) + ')');
+  FillBox(X1 + 8, Y1 + 40, X2 - 8, Y1 + 42 + Rows * 12, CLR_WHITE);
+  SetColor(CLR_WIN_LO); Rectangle(X1 + 8, Y1 + 40, X2 - 8, Y1 + 42 + Rows * 12);
+  SetColor(CLR_BLACK);
+  OutTextXY(X1 + 10, Y1 + 24, '  #  Q    ' + Tr('Tache|Task|Task') + ' ' +
+            Tr('Exigence|Requirement|Anforderung'));
+  For Row := 1 To Rows Do Begin
+   I := Top + Row;
+   If I > CosNReq Then Break;
+   Y := Y1 + 43 + (Row - 1) * 12;
+   If I = Sel Then Begin
+    FillBox(X1 + 9, Y - 1, X2 - 9, Y + 10, CLR_LBLUE); SetColor(CLR_WHITE);
+   End Else SetColor(CLR_BLACK);
+   If CosReqs^[I].Done Then Sc := PadLeft(IntToStr(CosReqs^[I].Score), 3)
+   Else Sc := ' --';
+   If CosReqs^[I].TaskId > 0 Then
+    S := '#' + IntToStr(CosReqs^[I].TaskId) Else S := '';
+   OutTextXY(X1 + 12, Y, PadLeft(IntToStr(I), 3) + ' ' + Sc + ' ' +
+             PadRight(S, 5) + ' ' + Copy(CosReqs^[I].Txt, 1, 60));
+  End;
+  If Sel > 0 Then Begin
+   CosAnalyzeReq(Sel, False);
+   RptClear;
+   CosWrap('', CosReqs^[Sel].Txt, 74);
+   SetColor(CLR_BLACK);
+   For J := 1 To 3 Do
+    If J <= RptLineCount Then
+     OutTextXY(X1 + 12, Y1 + 50 + Rows * 12 + (J - 1) * 11, RptLines[J]);
+   RptClear;
+   Ty := Y1 + 50 + Rows * 12 + 38;
+   SetColor(CLR_RED);
+   For J := 1 To CosFndN Do
+    If J <= 3 Then OutTextXY(X1 + 12, Ty + (J - 1) * 11, '! ' +
+       Copy(CosFnd[J], 1, 72));
+   If CosFndN > 3 Then
+    OutTextXY(X1 + 12, Ty + 33, '... +' + IntToStr(CosFndN - 3));
+  End;
+  CosBtnN := 0; X := X1 + 12;
+  CosBtnAdd(X, Y2 - 54, 1, Tr('Ajouter|Add|Neu'));
+  CosBtnAdd(X, Y2 - 54, 2, Tr('Modifier|Edit|Aendern'));
+  CosBtnAdd(X, Y2 - 54, 3, Tr('Supprimer|Delete|Loeschen'));
+  CosBtnAdd(X, Y2 - 54, 4, Tr('Importer .TXT...|Import .TXT...|' +
+            'Import .TXT...'));
+  CosBtnAdd(X, Y2 - 54, 5, Tr('Lier tache|Link task|Aufgabe'));
+  X := X1 + 12;
+  CosBtnAdd(X, Y2 - 30, 6, Tr('Analyser la selection|Analyze selection|' +
+            'Auswahl analysieren'));
+  CosBtnAdd(X, Y2 - 30, 7, Tr('Analyser tout|Analyze all|Alle analysieren'));
+  CosBtnAdd(X, Y2 - 30, 8, Tr('Rapport qualite|Quality report|' +
+            'Qualitaetsbericht'));
+  CosBtnAdd(X, Y2 - 30, 9, Tr('Fermer|Close|Schliessen'));
+  ShowMouse;
+ End;
+
+ Procedure EditReq(New: Boolean);
+ Var T: String;
+ Begin
+  If New Then Begin
+   If CosNReq >= COS_MAX_REQ Then Exit;
+   T := '';
+  End Else Begin
+   If Sel = 0 Then Exit;
+   T := CosReqs^[Sel].Txt;
+  End;
+  If InputDlg(Tr('Exigence|Requirement|Anforderung'),
+     Tr('Texte de l''exigence :|Requirement text:|Anforderungstext:'),
+     T, 160) Then Begin
+   If TrimStr(T) = '' Then Exit;
+   If New Then Begin
+    Inc(CosNReq); Sel := CosNReq;
+    CosReqs^[Sel].TaskId := 0;
+   End;
+   CosReqs^[Sel].Txt := T;
+   CosReqs^[Sel].Done := False; CosReqs^[Sel].Score := 0;
+   Project.Dirty := True;
+  End;
+ End;
+
+Begin
+ X1 := 6; Y1 := 18; X2 := 633; Y2 := 461; Rows := 20;
+ Sel := 0; Top := 0; If CosNReq > 0 Then Sel := 1;
+ Done := False; Dirty := True; Id := 0;
+ Repeat
+  Fit;
+  If Dirty Then Begin Paint; Dirty := False; End;
+  UpdateMouse; Id := 0;
+  If KeyPressed Then Begin
+   K := ReadKey;
+   If K = #0 Then Begin
+    K2 := ReadKey;
+    Case K2 Of
+     #72: If Sel > 1 Then Begin Dec(Sel); Dirty := True; End;
+     #80: If Sel < CosNReq Then Begin Inc(Sel); Dirty := True; End;
+     #73: Begin Sel := Sel - Rows; Dirty := True; End;
+     #81: Begin Sel := Sel + Rows; Dirty := True; End;
+     #71: Begin Sel := 1; Dirty := True; End;
+     #79: Begin Sel := CosNReq; Dirty := True; End;
+     #82: Id := 1;
+     #83: Id := 3;
+    End;
+   End Else Case K Of
+    #27: Id := 9;
+    #13: Id := 2;
+   End;
+  End;
+  If LeftPressed Then Begin
+   Id := CosBtnAt(Mouse.X, Mouse.Y);
+   If (Id = 0) And InRect(Mouse.X, Mouse.Y, X1 + 8, Y1 + 40, X2 - 8,
+                          Y1 + 42 + Rows * 12) Then Begin
+    I := Top + ((Mouse.Y - (Y1 + 43)) Div 12) + 1;
+    If (I >= 1) And (I <= CosNReq) Then Begin
+     If I = Sel Then Id := 2;
+     Sel := I; Dirty := True;
+    End;
+   End;
+  End;
+  Case Id Of
+   1: Begin EditReq(True); Dirty := True; End;
+   2: Begin EditReq(False); Dirty := True; End;
+   3: If Sel > 0 Then Begin
+       CosDelReq(Sel); CosRecalc; Project.Dirty := True; Dirty := True;
+      End;
+   4: Begin
+       FName := ''; Filt := 7;
+       If DoFileDialog(False, FName, Filt) Then Begin
+        Assign(F, FName);
+        {$I-} Reset(F); {$I+}
+        If IOResult = 0 Then Begin
+         Cnt := 0;
+         While (Not Eof(F)) And (CosNReq < COS_MAX_REQ) Do Begin
+          ReadLn(F, S);
+          S := TrimStr(S);
+          If (S <> '') And (S[1] <> '#') Then Begin
+           Inc(CosNReq); CosReqs^[CosNReq].Txt := Copy(S, 1, 160);
+           CosReqs^[CosNReq].TaskId := 0; CosReqs^[CosNReq].Score := 0;
+           CosReqs^[CosNReq].Done := False; Inc(Cnt);
+          End;
+         End;
+         Close(F);
+         If Sel = 0 Then Sel := 1;
+         Project.Dirty := True;
+        End;
+       End;
+       Dirty := True;
+      End;
+   5: If Sel > 0 Then Begin
+       Tid := CosReqs^[Sel].TaskId;
+       If (Tid = 0) And (CurTaskIdx >= 1) Then Tid := CurTaskIdx;
+       S := IntToStr(Tid);
+       If InputDlg('COSMIC', Tr('ID de la tache liee (0 = aucune) :|ID of ' +
+          'the linked task (0 = none):|ID der Aufgabe (0 = keine):'),
+          S, 5) Then Begin
+        Tid := StrToIntDef(S, -1);
+        If (Tid = 0) Or ((Tid > 0) And (FindTaskByIdField(Tid) > 0)) Then Begin
+         CosReqs^[Sel].TaskId := Tid;
+         For J := 1 To CosNProc Do
+          If CosProcs^[J].Auto And (CosProcs^[J].Src = Sel) Then
+           CosProcs^[J].TaskId := Tid;
+         Project.Dirty := True;
+        End Else MessageBox('COSMIC', Tr('Tache inexistante.|Unknown task.|' +
+          'Unbekannte Aufgabe.'));
+       End;
+       Dirty := True;
+      End;
+   6: If Sel > 0 Then Begin
+       CosAnalyzeReq(Sel, True);
+       Project.Dirty := True;
+       StatusMsg := 'COSMIC : R' + IntToStr(Sel) + ' -> ' +
+                    IntToStr(CosTotal) + ' CFP';
+       Dirty := True;
+      End;
+   7: Begin
+       For J := 1 To CosNReq Do CosAnalyzeReq(J, True);
+       Project.Dirty := True;
+       CosGenQuality; DoReportPreview;
+       Dirty := True;
+      End;
+   8: Begin CosGenQuality; DoReportPreview; Dirty := True; End;
+   9: Done := True;
+  End;
+  Inc(TickCount);
+  Delay(10);
+ Until Done;
+ CosRecalc;
+ NeedFullRedraw := True;
+End;
+
+{ ---- Atelier des processus fonctionnels ---- }
+
+Procedure DoCosWorkbench;
+Var X1, Y1, X2, Y2, LX2, RX1, ListY, Rows, X: Integer;
+    SelP, TopP, SelM, TopM, Focus, Id, I, N, LastKind: Integer;
+    K, K2: Char; Done, Dirty, Changed: Boolean;
+    MV: TCosIdx; S: String; Tid: LongInt; ClkTick: LongInt; ClkRow: Integer;
+
+ Procedure Fit;
+ Begin
+  If CosNProc = 0 Then SelP := 0
+  Else Begin
+   If SelP < 1 Then SelP := 1;
+   If SelP > CosNProc Then SelP := CosNProc;
+  End;
+  If SelP > 0 Then Begin
+   If SelP <= TopP Then TopP := SelP - 1;
+   If SelP > TopP + Rows Then TopP := SelP - Rows;
+  End;
+  If TopP < 0 Then TopP := 0;
+  If SelP > 0 Then N := CosMovesOf(SelP, MV) Else N := 0;
+  If N = 0 Then SelM := 0
+  Else Begin
+   If SelM < 1 Then SelM := 1;
+   If SelM > N Then SelM := N;
+  End;
+  If SelM > 0 Then Begin
+   If SelM <= TopM Then TopM := SelM - 1;
+   If SelM > TopM + Rows Then TopM := SelM - Rows;
+  End;
+  If TopM < 0 Then TopM := 0;
+ End;
+
+ Function KindColor(Kd: Byte): Integer;
+ Begin
+  Case Kd Of
+   CK_E: KindColor := CLR_BLUE;
+   CK_X: KindColor := CLR_RED;
+   CK_R: KindColor := CLR_GREEN;
+   CK_W: KindColor := CLR_BROWN;
+  Else KindColor := CLR_BLACK;
+  End;
+ End;
+
+ Procedure Paint;
+ Var Row, Y, Bg, Fg, I: Integer; M: Integer;
+ Begin
+  HideMouse;
+  DlgFrame(X1, Y1, X2, Y2, Tr('COSMIC - Processus fonctionnels|COSMIC - ' +
+           'Functional processes|COSMIC - Funktionale Prozesse') + '  (' +
+           IntToStr(CosTotal) + ' CFP)');
+  SetColor(CLR_BLACK);
+  OutTextXY(X1 + 9, Y1 + 24, PadRight(Tr('Processus|Process|Prozess'), 27) +
+            'CFP ' + PadLeft('ID', 4));
+  OutTextXY(RX1 + 3, Y1 + 24, 'T ' + PadRight(Tr('Objet d''interet|Object ' +
+            'of interest|Datenobjekt'), 31) + ' Chg');
+  FillBox(X1 + 6, ListY, LX2, ListY + Rows * 12 + 2, CLR_WHITE);
+  FillBox(RX1, ListY, X2 - 6, ListY + Rows * 12 + 2, CLR_WHITE);
+  SetColor(CLR_WIN_LO);
+  Rectangle(X1 + 6, ListY, LX2, ListY + Rows * 12 + 2);
+  Rectangle(RX1, ListY, X2 - 6, ListY + Rows * 12 + 2);
+  If Focus = 1 Then Rectangle(X1 + 5, ListY - 1, LX2 + 1, ListY + Rows * 12 + 3)
+  Else Rectangle(RX1 - 1, ListY - 1, X2 - 5, ListY + Rows * 12 + 3);
+  For Row := 1 To Rows Do Begin
+   I := TopP + Row;
+   If I > CosNProc Then Break;
+   Y := ListY + 2 + (Row - 1) * 12;
+   If I = SelP Then Begin
+    If Focus = 1 Then Bg := CLR_LBLUE Else Bg := CLR_DGRAY;
+    FillBox(X1 + 7, Y - 1, LX2 - 1, Y + 10, Bg); Fg := CLR_WHITE;
+   End Else Fg := CLR_BLACK;
+   SetColor(Fg);
+   If CosProcs^[I].TaskId > 0 Then S := '#' + IntToStr(CosProcs^[I].TaskId)
+   Else S := '-';
+   OutTextXY(X1 + 9, Y, PadRight(CosProcs^[I].Name, 27) +
+             PadLeft(IntToStr(CosProcs^[I].Cfp), 3) + ' ' + PadLeft(S, 4));
+  End;
+  For Row := 1 To Rows Do Begin
+   If Row + TopM > N Then Break;
+   M := MV[Row + TopM];
+   Y := ListY + 2 + (Row - 1) * 12;
+   If (Row + TopM) = SelM Then Begin
+    If Focus = 2 Then Bg := CLR_LBLUE Else Bg := CLR_DGRAY;
+    FillBox(RX1 + 1, Y - 1, X2 - 7, Y + 10, Bg); Fg := CLR_WHITE;
+   End Else Fg := KindColor(CosMoves^[M].Kind);
+   SetColor(Fg);
+   OutTextXY(RX1 + 3, Y, CosKindChar(CosMoves^[M].Kind) + ' ' +
+             PadRight(CosMoves^[M].Obj, 31) + ' ' +
+             CosChgChar(CosMoves^[M].Chg));
+  End;
+  { informations }
+  Y := ListY + Rows * 12 + 8;
+  SetColor(CLR_BLACK);
+  If SelP > 0 Then Begin
+   S := Tr('Tache|Task|Aufgabe') + ' : ';
+   If CosProcs^[SelP].TaskId > 0 Then
+    S := S + '#' + IntToStr(CosProcs^[SelP].TaskId) + ' ' +
+         CosTaskName(CosProcs^[SelP].TaskId)
+   Else S := S + Tr('(aucune)|(none)|(keine)');
+   OutTextXY(X1 + 10, Y, Copy(S, 1, 76));
+   OutTextXY(X1 + 10, Y + 12, Tr('Declencheur|Trigger|Ausloeser') + ' : ' +
+             CosProcs^[SelP].Trigger + '   ' +
+             Tr('Utilisateur|User|Benutzer') + ' : ' + CosProcs^[SelP].FUser);
+   OutTextXY(X1 + 10, Y + 24, 'E:' + IntToStr(CosCountKind(SelP, CK_E)) +
+             '  X:' + IntToStr(CosCountKind(SelP, CK_X)) +
+             '  R:' + IntToStr(CosCountKind(SelP, CK_R)) +
+             '  W:' + IntToStr(CosCountKind(SelP, CK_W)) + '   = ' +
+             IntToStr(CosProcs^[SelP].Cfp) + ' CFP     ' +
+             Tr('Projet|Project|Projekt') + ' : ' + IntToStr(CosTotal) +
+             ' CFP, ' + IntToStr(CosNProc) + ' ' +
+             Tr('processus|processes|Prozesse'));
+  End Else
+   OutTextXY(X1 + 10, Y, Tr('Aucun processus : utilisez Nouveau ou ' +
+             'Analyser.|No process: use New or Analyze.|' +
+             'Kein Prozess: Neu oder Analysieren.'));
+  SetColor(CLR_DGRAY);
+  OutTextXY(X1 + 10, Y + 38, Tr('Chg : + ajoute  * modifie  - supprime|' +
+            'Chg: + added  * modified  - deleted|' +
+            'Chg: + neu  * geaendert  - geloescht'));
+  OutTextXY(X1 + 10, Y + 50, Tr('Touches : Tab, Ins, Suppr, E/X/R/W, ' +
+            'Espace, Entree|Keys: Tab, Ins, Del, E/X/R/W, Space, Enter|' +
+            'Tasten: Tab, Einfg, Entf, E/X/R/W, Leer, Eingabe'));
+  { boutons }
+  CosBtnN := 0; X := X1 + 8; Y := Y2 - 74;
+  SetColor(CLR_BLACK);
+  OutTextXY(X, Y + 5, Tr('Proc. |Proc. |Proz. '));
+  X := X + 48;
+  CosBtnAdd(X, Y, 1, Tr('Nouveau|New|Neu'));
+  CosBtnAdd(X, Y, 2, Tr('Renommer|Rename|Umbenennen'));
+  CosBtnAdd(X, Y, 3, Tr('Supprimer|Delete|Loeschen'));
+  CosBtnAdd(X, Y, 4, Tr('Declench.|Trigger|Ausloeser'));
+  CosBtnAdd(X, Y, 5, Tr('Utilisateur|User|Benutzer'));
+  CosBtnAdd(X, Y, 6, Tr('Lier tache|Link task|Aufgabe'));
+  Y := Y + 22; X := X1 + 8;
+  SetColor(CLR_BLACK);
+  OutTextXY(X, Y + 5, Tr('Mvt.  |Mvt.  |Bew.  '));
+  X := X + 48;
+  CosBtnAdd(X, Y, 10, Tr('Ajouter|Add|Neu'));
+  CosBtnAdd(X, Y, 11, Tr('Objet|Object|Objekt'));
+  CosBtnAdd(X, Y, 12, 'E');
+  CosBtnAdd(X, Y, 13, 'X');
+  CosBtnAdd(X, Y, 14, 'R');
+  CosBtnAdd(X, Y, 15, 'W');
+  CosBtnAdd(X, Y, 16, 'Chg');
+  CosBtnAdd(X, Y, 17, Tr('Supprimer|Delete|Loeschen'));
+  Y := Y + 22; X := X1 + 8;
+  CosBtnAdd(X, Y, 20, Tr('Exigences|Requirements|Anforderungen'));
+  CosBtnAdd(X, Y, 21, Tr('Analyser|Analyze|Analysieren'));
+  CosBtnAdd(X, Y, 22, Tr('Estimer|Estimate|Schaetzen'));
+  CosBtnAdd(X, Y, 23, Tr('Rapport|Report|Bericht'));
+  CosBtnAdd(X, Y, 24, Tr('Changements|Changes|Aenderungen'));
+  CosBtnAdd(X, Y, 25, Tr('Parametres|Settings|Einstellungen'));
+  CosBtnAdd(X, Y, 26, Tr('Fermer|Close|Schliessen'));
+  ShowMouse;
+ End;
+
+ Procedure SetKind(Kd: Byte);
+ Begin
+  If SelM > 0 Then Begin
+   CosMoves^[MV[SelM]].Kind := Kd; Changed := True; Dirty := True;
+  End;
+  LastKind := Kd;
+ End;
+
+ Procedure EditObj;
+ Var T: String;
+ Begin
+  If SelM = 0 Then Exit;
+  T := CosMoves^[MV[SelM]].Obj;
+  If T = '?' Then T := '';
+  If InputDlg(Tr('Mouvement de donnees|Data movement|Datenbewegung'),
+     Tr('Objet d''interet / groupe de donnees :|Object of interest / ' +
+        'data group:|Datenobjekt / Datengruppe:'), T, 30) Then Begin
+   If TrimStr(T) = '' Then T := '?';
+   CosMoves^[MV[SelM]].Obj := T; Changed := True;
+  End;
+  Dirty := True;
+ End;
+
+ Procedure AddMove;
+ Var M: Integer;
+ Begin
+  If SelP = 0 Then Exit;
+  M := CosAddMove(SelP, LastKind, '?', 0);
+  If M = 0 Then Exit;
+  Changed := True; CosRecalc;
+  N := CosMovesOf(SelP, MV); SelM := N; Focus := 2;
+  EditObj;
+ End;
+
+ Procedure DelMove;
+ Begin
+  If SelM = 0 Then Exit;
+  CosDelMove(MV[SelM]); Changed := True; Dirty := True; CosRecalc;
+ End;
+
+ Procedure NewProc;
+ Var T: String; P: Integer;
+ Begin
+  T := '';
+  If InputDlg(Tr('Nouveau processus fonctionnel|New functional process|' +
+     'Neuer funktionaler Prozess'),
+     Tr('Nom du processus :|Process name:|Prozessname:'), T, 48) Then Begin
+   If TrimStr(T) = '' Then Exit;
+   P := CosAddProc(T, 0, 0, False);
+   If P > 0 Then Begin
+    CosProcs^[P].FUser := '?';
+    CosAddMove(P, CK_E, CosReqObj, 0);
+    CosAddMove(P, CK_X, CosMsgObj, 0);
+    SelP := P; SelM := 1; Changed := True; CosRecalc; Focus := 1;
+   End;
+  End;
+  Dirty := True;
+ End;
+
+ Procedure AskProc(Which: Integer);
+ Var T: String;
+ Begin
+  If SelP = 0 Then Exit;
+  Case Which Of
+   1: Begin
+       T := CosProcs^[SelP].Name;
+       If InputDlg('COSMIC', Tr('Nom du processus :|Process name:|' +
+          'Prozessname:'), T, 48) And (TrimStr(T) <> '') Then Begin
+        CosProcs^[SelP].Name := T; Changed := True;
+       End;
+      End;
+   2: Begin
+       T := CosProcs^[SelP].Trigger;
+       If InputDlg('COSMIC', Tr('Evenement declencheur :|Triggering ' +
+          'event:|Ausloesendes Ereignis:'), T, 40) Then Begin
+        CosProcs^[SelP].Trigger := T; Changed := True;
+       End;
+      End;
+   3: Begin
+       T := CosProcs^[SelP].FUser;
+       If InputDlg('COSMIC', Tr('Utilisateur fonctionnel :|Functional ' +
+          'user:|Funktionaler Benutzer:'), T, 28) Then Begin
+        CosProcs^[SelP].FUser := T; Changed := True;
+       End;
+      End;
+   4: Begin
+       Tid := CosProcs^[SelP].TaskId;
+       If (Tid = 0) And (CurTaskIdx >= 1) Then Tid := CurTaskIdx;
+       T := IntToStr(Tid);
+       If InputDlg('COSMIC', Tr('ID de la tache liee (0 = aucune) :|ID of ' +
+          'the linked task (0 = none):|ID der Aufgabe (0 = keine):'),
+          T, 5) Then Begin
+        Tid := StrToIntDef(T, -1);
+        I := FindTaskByIdField(Tid);
+        If Tid = 0 Then Begin
+         CosProcs^[SelP].TaskId := 0; Changed := True;
+        End Else If (Tid > 0) And (I > 0) Then Begin
+         If Project.Tasks[I]^.IsSummary Then
+          MessageBox('COSMIC', Tr('Choisir une tache non recapitulative.|' +
+           'Choose a non-summary task.|Keine Sammelaufgabe waehlen.'))
+         Else Begin
+          CosProcs^[SelP].TaskId := Tid; Changed := True;
+         End;
+        End Else MessageBox('COSMIC', Tr('Tache inexistante.|Unknown task.|' +
+          'Unbekannte Aufgabe.'));
+       End;
+      End;
+  End;
+  Dirty := True;
+ End;
+
+Begin
+ X1 := 6; Y1 := 18; X2 := 633; Y2 := 461;
+ LX2 := 304; RX1 := 312; ListY := Y1 + 36; Rows := 22;
+ SelP := 0; TopP := 0; SelM := 0; TopM := 0; Focus := 1; LastKind := CK_E;
+ If CosNProc > 0 Then SelP := 1;
+ Done := False; Dirty := True; Changed := False; ClkTick := -1000; ClkRow := 0;
+ CosRecalc;
+ Repeat
+  Fit;
+  If Dirty Then Begin Paint; Dirty := False; End;
+  UpdateMouse; Id := 0;
+  If KeyPressed Then Begin
+   K := ReadKey;
+   If K = #0 Then Begin
+    K2 := ReadKey;
+    Case K2 Of
+     #72: If Focus = 1 Then Begin
+           If SelP > 1 Then Begin Dec(SelP); SelM := 1; End;
+          End Else If SelM > 1 Then Dec(SelM);
+     #80: If Focus = 1 Then Begin
+           If SelP < CosNProc Then Begin Inc(SelP); SelM := 1; End;
+          End Else If SelM < N Then Inc(SelM);
+     #73: If Focus = 1 Then Begin SelP := SelP - Rows; SelM := 1; End
+          Else SelM := SelM - Rows;
+     #81: If Focus = 1 Then Begin SelP := SelP + Rows; SelM := 1; End
+          Else SelM := SelM + Rows;
+     #71: If Focus = 1 Then Begin SelP := 1; SelM := 1; End Else SelM := 1;
+     #79: If Focus = 1 Then Begin SelP := CosNProc; SelM := 1; End
+          Else SelM := N;
+     #82: If Focus = 1 Then Id := 1 Else Id := 10;
+     #83: If Focus = 1 Then Id := 3 Else Id := 17;
+    End;
+    Dirty := True;
+   End Else Case K Of
+    #27: Id := 26;
+    #9: Begin
+         If Focus = 1 Then Focus := 2 Else Focus := 1;
+         Dirty := True;
+        End;
+    #13: If Focus = 1 Then Id := 2 Else Id := 11;
+    ' ': If (Focus = 2) And (SelM > 0) Then Id := 16;
+    'e', 'E': If Focus = 2 Then Id := 12;
+    'x', 'X': If Focus = 2 Then Id := 13;
+    'r', 'R': If Focus = 2 Then Id := 14;
+    'w', 'W': If Focus = 2 Then Id := 15;
+   End;
+  End;
+  If LeftPressed Then Begin
+   Id := CosBtnAt(Mouse.X, Mouse.Y);
+   If Id = 0 Then Begin
+    If InRect(Mouse.X, Mouse.Y, X1 + 6, ListY, LX2, ListY + Rows * 12 + 2) Then
+    Begin
+     I := TopP + ((Mouse.Y - (ListY + 2)) Div 12) + 1;
+     Focus := 1;
+     If (I >= 1) And (I <= CosNProc) Then Begin
+      If (I = SelP) And (ClkRow = I) And (TickCount - ClkTick < 50) Then
+       Id := 2
+      Else Begin SelP := I; SelM := 1; End;
+      ClkRow := I; ClkTick := TickCount;
+     End;
+     Dirty := True;
+    End Else If InRect(Mouse.X, Mouse.Y, RX1, ListY, X2 - 6,
+                       ListY + Rows * 12 + 2) Then Begin
+     I := TopM + ((Mouse.Y - (ListY + 2)) Div 12) + 1;
+     Focus := 2;
+     If (I >= 1) And (I <= N) Then Begin
+      If (I = SelM) And (ClkRow = -I) And (TickCount - ClkTick < 50) Then
+       Id := 11
+      Else SelM := I;
+      ClkRow := -I; ClkTick := TickCount;
+     End;
+     Dirty := True;
+    End;
+   End;
+  End;
+  If Id <> 0 Then Begin
+   Case Id Of
+    1: NewProc;
+    2: AskProc(1);
+    3: If SelP > 0 Then
+        If CosAsk('COSMIC', Tr('Supprimer ce processus et ses mouvements ?|' +
+           'Delete this process and its movements?|' +
+           'Diesen Prozess loeschen?'), CosProcs^[SelP].Name) Then Begin
+         CosDelProc(SelP); Changed := True; CosRecalc; SelM := 1;
+        End;
+    4: AskProc(2);
+    5: AskProc(3);
+    6: AskProc(4);
+    10: AddMove;
+    11: EditObj;
+    12: SetKind(CK_E);
+    13: SetKind(CK_X);
+    14: SetKind(CK_R);
+    15: SetKind(CK_W);
+    16: If SelM > 0 Then Begin
+         CosMoves^[MV[SelM]].Chg := (CosMoves^[MV[SelM]].Chg + 1) Mod 4;
+         Changed := True;
+        End;
+    17: DelMove;
+    20: Begin DoCosReqs; End;
+    21: Begin
+         For I := 1 To CosNReq Do CosAnalyzeReq(I, True);
+         Changed := True; CosGenQuality; DoReportPreview;
+        End;
+    22: DoCosEstimate;
+    23: Begin CosGenSize; DoReportPreview; End;
+    24: Begin CosGenChange; DoReportPreview; End;
+    25: DoCosParams;
+    26: Done := True;
+   End;
+   CosRecalc;
+   Dirty := True;
+  End;
+  Inc(TickCount);
+  Delay(10);
+ Until Done;
+ If Changed Then Project.Dirty := True;
+ NeedFullRedraw := True;
+End;
+
+Procedure CosShowCfpCol;
+Var I, J: Integer; C: TGridCol;
+Begin
+ If ColIndexOfField(FLD_CFP) = 0 Then ColToggleField(FLD_CFP);
+ I := ColIndexOfField(FLD_CFP);
+ If I > 4 Then Begin
+  C := Cols[I];
+  For J := I DownTo 5 Do Cols[J] := Cols[J - 1];
+  Cols[4] := C;
+ End;
+ NeedFullRedraw := True;
+End;
+
+{ ---- Exemple COSMIC (gestion de bibliotheque) ---- }
+
+Procedure CosLoadDemo;
+Var S: TDate; I, P: Integer;
+
+ Procedure Req(Const Txt: String; Task: Integer);
+ Begin
+  If CosNReq >= COS_MAX_REQ Then Exit;
+  Inc(CosNReq);
+  CosReqs^[CosNReq].Txt := Txt;
+  CosReqs^[CosNReq].TaskId := Task;
+  CosReqs^[CosNReq].Score := 0;
+  CosReqs^[CosNReq].Done := False;
+ End;
+
+Begin
+ If Not CosAsk('COSMIC', Tr('Remplacer le projet courant par un exemple|' +
+    'Replace the current project with a sample|' +
+    'Aktuelles Projekt durch Beispiel ersetzen'),
+    Tr('de developpement logiciel mesure en CFP ?|software development ' +
+       'sample measured in CFP?|Softwareprojekt in CFP?')) Then Exit;
+ InitProject;
+ Project.Title := Tr('Bibliotheque|Library|Bibliothek');
+ Project.Manager := 'S. Maltais';
+ Project.StartDate := DateToJDN(2026, 1, 5);
+ S := Project.StartDate;
+ AddResource(Tr('Analyste|Analyst|Analyst'), 'AN', 7500);
+ AddResource(Tr('Developpeur|Developer|Entwickler'), 'DV', 6500);
+ AddTask(Tr('Systeme de gestion de bibliotheque|Library management ' +
+            'system|Bibliotheksverwaltung'), 1, 0, S);
+ AddTask('Phase 1 - Analyse', 2, 0, S);
+ AddTask(Tr('Specifier les exigences|Specify requirements|' +
+            'Anforderungen spezifizieren'), 3, 50, S);
+ AddTask(Tr('Mesurer la taille COSMIC|Measure COSMIC size|' +
+            'COSMIC-Groesse messen'), 3, 20, S + 7);
+ AddTask('Phase 2 - Developpement', 2, 0, S + 10);
+ AddTask('Module Catalogue', 3, 50, S + 10);
+ AddTask('Module Prets', 3, 50, S + 17);
+ AddTask('Module Abonnes', 3, 50, S + 24);
+ AddTask('Module Rapports', 3, 50, S + 31);
+ AddTask('Phase 3 - Livraison', 2, 0, S + 38);
+ AddTask(Tr('Tests d''acceptation|Acceptance tests|Abnahmetests'),
+         3, 50, S + 38);
+ AddTask(Tr('Mise en production|Go live|Inbetriebnahme'), 3, 0, S + 45);
+ SetPredecessor(4, 3, LT_FS, 0);
+ SetPredecessor(6, 4, LT_FS, 0);
+ SetPredecessor(7, 6, LT_FS, 0);
+ SetPredecessor(8, 7, LT_FS, 0);
+ SetPredecessor(9, 8, LT_FS, 0);
+ SetPredecessor(11, 9, LT_FS, 0);
+ SetPredecessor(12, 11, LT_FS, 0);
+ Project.Tasks[3]^.Resources := Tr('Analyste|Analyst|Analyst');
+ Project.Tasks[4]^.Resources := Tr('Analyste|Analyst|Analyst');
+ For I := 6 To 9 Do
+  Project.Tasks[I]^.Resources := Tr('Developpeur|Developer|Entwickler');
+ CosClear;
+ CosHPC := 60;
+ CosPurpose := Tr('Estimer l''effort de developpement|Estimate the ' +
+                  'development effort|Entwicklungsaufwand schaetzen');
+ CosScope := Tr('Application de gestion de bibliotheque|Library management ' +
+                'application|Bibliotheksverwaltung');
+ Req(Tr('Le bibliothecaire peut ajouter un livre au catalogue.|' +
+        'The librarian can add a book to the catalogue.'), 6);
+ Req(Tr('L''abonne peut rechercher un livre par titre ou auteur.|' +
+        'The member can search a book by title or author.'), 6);
+ Req(Tr('Le bibliothecaire enregistre le pret d''un livre a un abonne.|' +
+        'The librarian records the loan of a book to a member.'), 7);
+ Req(Tr('L''abonne peut consulter la liste de ses prets en cours.|' +
+        'The member can view the list of his current loans.'), 7);
+ Req(Tr('Le bibliothecaire gere les abonnes.|' +
+        'The librarian manages the members.'), 8);
+ Req(Tr('Le systeme doit imprimer le rapport mensuel des retards.|' +
+        'The system must print the monthly report of overdue books.'), 9);
+ Req(Tr('Le systeme devrait etre rapide et convivial.|' +
+        'The system should be fast and user friendly.'), 0);
+ For I := 1 To CosNReq Do CosAnalyzeReq(I, True);
+ { quelques mouvements marques comme changements }
+ P := 1;
+ For I := 1 To CosNMove Do
+  If (CosMoves^[I].Kind = CK_W) And (P <= 3) Then Begin
+   CosMoves^[I].Chg := P; Inc(P);
+  End;
+ CosRecalc;
+ CosApplyEstimate;
+ CurTaskIdx := 1; GridScrollY := 0;
+ GanttOriginDt := Project.StartDate - 3;
+ Project.Dirty := False;
+ CosShowCfpCol;
+ NeedFullRedraw := True;
+End;
+
+{ ---- Actions du menu COSMIC ---- }
+
+Procedure ActionCosCol;
+Begin
+ If ColIndexOfField(FLD_CFP) > 0 Then ColToggleField(FLD_CFP)
+ Else CosShowCfpCol;
+ NeedFullRedraw := True;
+End;
+
+Procedure ActionCosAnalyzeAll;
+Var I: Integer;
+Begin
+ If CosNReq = 0 Then Begin
+  DoCosReqs; Exit;
+ End;
+ For I := 1 To CosNReq Do CosAnalyzeReq(I, True);
+ CosRecalc;
+ Project.Dirty := True;
+ CosGenQuality; DoReportPreview;
+ NeedFullRedraw := True;
+End;
 
 Procedure ActionGotoToday;
 Begin
@@ -9473,7 +11926,7 @@ End;
 Procedure CtxColsSub;
 Var F: Integer; Tt: String; W: Integer;
 Begin
- For F := 1 To 21 Do Begin
+ For F := 1 To 22 Do Begin
   If F = FLD_IND Then Continue;
   FieldDefaults(F, Tt, W);
   CtxAddChk(CM_COLS, Tt, '', ACT_COL_SHOW + F, F = FLD_NAME, ColIndexOfField(F) > 0);
@@ -9569,6 +12022,7 @@ Begin
  CtxSubMenu(0, '% ~a~chevement',       CM_PERCENT, NoTsk);
  CtxSubMenu(0, '~L~iens',              CM_LINKS,   NoTsk);
  CtxSubMenu(0, 'Pro~p~rietes de la tache', CM_PROPS, NoTsk);
+ CtxAdd(0, 'C~O~SMIC : processus fonctionnels...', '', ACT_COS_EDIT, False);
  CtxSep(0);
  CtxSubMenu(0, '~C~olonnes',           CM_COLS,  False);
  CtxSubMenu(0, 'Af~f~ichage',          CM_VIEWS, False);
@@ -9800,7 +12254,7 @@ Begin
   ACT_RV_PASTECELL: ActionRVPasteCell;
   ACT_RV_CLEARCELL: ActionRVClearCell;
  Else
-  If (A > ACT_COL_SHOW) And (A <= ACT_COL_SHOW + 21) Then ColToggleField(A - ACT_COL_SHOW)
+  If (A > ACT_COL_SHOW) And (A <= ACT_COL_SHOW + 22) Then ColToggleField(A - ACT_COL_SHOW)
   Else CtxDispatch := False;
  End;
 End;
@@ -9847,6 +12301,25 @@ Begin
   ACT_RPT_MS:     Begin GenReportMilestones;  DoReportPreview; NeedFullRedraw := True; End;
   ACT_HELP_TOPIC: ActionAbout;
   ACT_HELP_TUTOR: ActionAbout;
+  ACT_COS_EDIT:   DoCosWorkbench;
+  ACT_COS_REQ:    DoCosReqs;
+  ACT_COS_ANA:    ActionCosAnalyzeAll;
+  ACT_COS_RPT:    Begin
+                   CosGenSize; DoReportPreview; NeedFullRedraw := True;
+                  End;
+  ACT_COS_CHG:    Begin
+                   CosGenChange; DoReportPreview; NeedFullRedraw := True;
+                  End;
+  ACT_COS_QUAL:   Begin
+                   CosGenQuality; DoReportPreview; NeedFullRedraw := True;
+                  End;
+  ACT_COS_EST:    DoCosEstimate;
+  ACT_COS_PARAM:  DoCosParams;
+  ACT_COS_COL:    ActionCosCol;
+  ACT_COS_DEMO:   CosLoadDemo;
+  ACT_COS_HELP:   Begin
+                   CosGenHelp; DoReportPreview; NeedFullRedraw := True;
+                  End;
  Else
   If Not CtxDispatch(A) Then Begin
    StatusMsg := 'Action non implementee : ' + IntToStr(A);
@@ -10429,6 +12902,7 @@ Begin
  WriteLn(HelpOutput,'Ruban : souris, F10 ou Alt+lettre, fleches, Tab/Maj+Tab, Entree et Echap.');
  WriteLn(HelpOutput,'Alt+F Fichier, Alt+E Accueil, Alt+A Affichage, Alt+I Insertion, Alt+O Format,');
  WriteLn(HelpOutput,'Alt+T Outils, Alt+P Projet, Alt+N Fenetre, Alt+H Aide.');
+ WriteLn(HelpOutput,'Alt+C COSMIC : mesure fonctionnelle (CFP).');
  Close(HelpOutput);
 End;
 { Page d'accueil : retourne 1 = exemple, 2 = nouveau, 3 = projet ouvert }
@@ -10570,6 +13044,7 @@ BEGIN
  ParseCommandLine;
  InitializeGraphics;
  InitGlobals;
+ CosInit;
  PrSessionStart := NowMinutes;
  InitColumns;
  InitMenus;
