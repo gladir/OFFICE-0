@@ -135,7 +135,7 @@ Voici la liste des différents fichiers proposés dans OFFICE-0 :
     </tr>
     <tr>
       <td><b>ACCESS.PAS</b></td>
-      <td>Cette commande permet de lancer un clone d'Accès.</td>
+      <td>Cette commande permet de lancer Accès.</td>
     </tr>
 	<tr>
 		<td><b>ACROBAT.PAS</b></td>
