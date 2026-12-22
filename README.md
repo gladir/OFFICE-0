@@ -346,6 +346,18 @@ la grille. Une saisie de cellule est validee avant l'ouverture d'un onglet.
 Navigation : souris, F10 ou Alt+lettre, fleches, Tab/Maj+Tab, Entree et Echap.
 Les raccourcis des dix onglets sont listes dans l'aide de la commande.
 
+<h2>Commandes de Project ajoutees</h2>
+
+| Menu | Commande | Role |
+|------|----------|------|
+| Fichier | Fermer | Propose d'enregistrer, puis ferme la fenetre courante |
+| Edition | Annuler, Retablir (Ctrl+Z, Ctrl+Y) | Historique de 30 niveaux (taches, ressources, calendriers, COSMIC, IFPUG) |
+| Insertion | Ressource, Colonne, Note | Nouvelle ressource, choix des colonnes du tableau, note de la tache |
+| Format | Police, Barre de Gantt, Echelle de temps, Quadrillage, Disposition | Couleurs, styles, niveaux de l'echelle, lignes, largeur de la grille et zoom |
+| Outils | Options, Ressources | Options de planification et de format, feuille des ressources |
+| Projet | Calendriers, Statistiques, Champs personnalises | Jours ouvres, heures et exceptions (utilises par le calcul du planning), rapport d'avancement, champs personnalises |
+| Fenetre | Nouvelle fenetre, Reorganiser, liste des projets | Jusqu'a 8 projets ouverts en meme temps |
+
 <h2>COSMIC dans Project : mesure fonctionnelle (CFP)</h2>
 
 PROJECT.PAS integre la methode COSMIC (Common Software Measurement

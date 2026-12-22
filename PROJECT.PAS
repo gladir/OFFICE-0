@@ -130,25 +130,10 @@ Const
  CLR_MENU_SEL_BG  = 1;
  CLR_MENU_SEL_FG  = 15;
  CLR_TOOL_BG      = 7;
- CLR_GRID_HDR_BG  = 8;
  CLR_GRID_HDR_FG  = 15;
- CLR_GRID_BG      = 15;
- CLR_GRID_ALT     = 7;
- CLR_GRID_TEXT    = 0;
  CLR_GRID_SEL_BG  = 1;
  CLR_GRID_SEL_FG  = 15;
- CLR_GRID_LINE    = 7;
- CLR_GANTT_BG     = 15;
- CLR_GANTT_HDR_BG = 8;
  CLR_GANTT_HDR_FG = 15;
- CLR_GANTT_GRID   = 7;
- CLR_GANTT_BAR    = 1;
- CLR_GANTT_SUM    = 0;
- CLR_GANTT_CRIT   = 4;
- CLR_GANTT_PROG   = 14;
- CLR_GANTT_MS     = 4;
- CLR_GANTT_LINK   = 8;
- CLR_GANTT_TODAY  = 4;
  CLR_STAT_BG      = 8;
  CLR_STAT_FG      = 15;
  CLR_DLG_BG       = 7;
@@ -220,6 +205,8 @@ Const
  ACT_FPA_EST    = 314;
  ACT_FPA_GSC    = 315;
  ACT_FPA_COL    = 316;
+ ACT_WIN_DOC1   = 330;
+ ACT_WIN_DOC8   = 337;
 
  ICO_NEW = 1; ICO_OPEN = 2; ICO_SAVE = 3; ICO_PRINT = 4;
  ICO_CUT = 5; ICO_COPY = 6; ICO_PASTE = 7;
@@ -393,10 +380,12 @@ Type
   Format    : Byte;        { 1=BMP, 2=PCX, 3=GIF }
   Width     : Word;
   Height    : Word;
-  AnchorTsk : Integer;     { task index this picture is anchored to, 0 = floating }
+  AnchorTsk : Integer;
+    { task index this picture is anchored to, 0 = floating }
   X, Y      : Integer;     { client-area position when floating }
   FileName  : String[80];
-  Pixels    : Pointer;     { Width*Height bytes, each = 0..15 VGA palette index }
+  Pixels    : Pointer;
+    { Width*Height bytes, each = 0..15 VGA palette index }
  End;
 
  TMouseState = Record
@@ -450,6 +439,7 @@ Var
 
  Menus         : Array[1..10] Of TMenu;
  MenuCount     : Integer;
+ WinMenuIdx    : Integer;
  MenuOpen      : Integer;
  MenuHover     : Integer;
  MenuItemHover : Integer;
@@ -482,6 +472,37 @@ Var
 
  ColCount      : Integer;
  Cols          : Array[1..MAX_COLS] Of TGridCol;
+ { Reglages de format (menu Format) }
+ CLR_GRID_HDR_BG : Integer;
+ CLR_GRID_BG : Integer;
+ CLR_GRID_ALT : Integer;
+ CLR_GRID_TEXT : Integer;
+ CLR_GRID_LINE : Integer;
+ CLR_GANTT_BG : Integer;
+ CLR_GANTT_HDR_BG : Integer;
+ CLR_GANTT_GRID : Integer;
+ CLR_GANTT_BAR : Integer;
+ CLR_GANTT_SUM : Integer;
+ CLR_GANTT_CRIT : Integer;
+ CLR_GANTT_PROG : Integer;
+ CLR_GANTT_MS : Integer;
+ CLR_GANTT_LINK : Integer;
+ CLR_GANTT_TODAY : Integer;
+ FmtCrit      : Integer;
+ FmtSumCol    : Integer;
+ FmtMsCol     : Integer;
+ FmtBoldSum   : Boolean;
+ FmtShowProg  : Boolean;
+ FmtShowLinks : Boolean;
+ FmtShowToday : Boolean;
+ FmtShowWE    : Boolean;
+ FmtGanttV    : Boolean;
+ FmtGanttH    : Boolean;
+ FmtGridCols  : Boolean;
+ FmtGridRows  : Boolean;
+ FmtTsTop     : Integer;
+ FmtTsBot     : Integer;
+ PrStartTab   : Integer;
 
  { Edition inline et interactions Phase 2 }
  EditMode      : Boolean;
@@ -587,10 +608,20 @@ Begin
 End;
 
 Function IsWeekDay(JDN: TDate): Boolean;
-Var D: Integer;
+Var D, I: Integer; W: Boolean; C: PCalendar;
 Begin
  D := DayOfWeek(JDN);
- IsWeekDay := (D >= 1) And (D <= 5);
+ W := (D >= 1) And (D <= 5);
+ If (Project.DefCalendar >= 1) And (Project.DefCalendar <= Project.CalCount)
+ Then Begin
+  C := Project.Calendars[Project.DefCalendar];
+  If C <> Nil Then Begin
+   If (C^.WorkMask And 127) <> 0 Then W := (C^.WorkMask And (1 Shl D)) <> 0;
+   For I := 1 To C^.ExcCount Do
+    If C^.Excs[I].D = JDN Then W := C^.Excs[I].IsWork;
+  End;
+ End;
+ IsWeekDay := W;
 End;
 
 Function TodayJDN: TDate;
@@ -694,7 +725,8 @@ End;
 
 Function ClipStr(S: String; MaxW: Integer): String;
 Begin
- While (Length(S) > 0) And (TextWidth(S) > MaxW) Do S := Copy(S, 1, Length(S) - 1);
+ While (Length(S) > 0) And (TextWidth(S) > MaxW) Do S := Copy(S, 1,
+   Length(S) - 1);
  ClipStr := S;
 End;
 
@@ -708,7 +740,8 @@ Procedure IconSetFillStyle(Style,C: Integer);
 Begin If RibbonInk>=0 Then C:=RibbonInk;SetFillStyle(Style,C);End;
 Procedure IconFillBox(X1,Y1,X2,Y2,C: Integer);
 Begin
- If RibbonInk>=0 Then Begin C:=CLR_MENU_BG;If RibbonInk=CLR_WHITE Then C:=CLR_MENU_SEL_BG;End;
+ If RibbonInk>=0 Then Begin C:=CLR_MENU_BG;
+   If RibbonInk=CLR_WHITE Then C:=CLR_MENU_SEL_BG;End;
  FillBox(X1,Y1,X2,Y2,C);
 End;
 Procedure IconHLine(X1,X2,Y,C: Integer);
@@ -2377,9 +2410,276 @@ End;
 
 Var XmlCustIdx: Integer;
 
+{ ====================================================================== }
+{   ANNULER / RETABLIR : instantanes du projet                           }
+{ ====================================================================== }
+
+Const
+ UNDO_MAX    = 30;
+ UNDO_BUDGET = 12000000;
+
+Type
+ TSnap = Record
+  Hdr    : TProject;
+  Sel    : Integer;
+  Bytes  : LongInt;
+  NP, NM, NR, NF : Integer;
+  CHPC   : LongInt;
+  CPur   : String[60];
+  CScope : String[60];
+  CMsg   : Boolean;
+  FHPF   : LongInt;
+  FAdj   : Boolean;
+  FGsc   : Array[1..14] Of Byte;
+  BP, BM, BR, BF : Pointer;
+ End;
+ PSnap = ^TSnap;
+ TUndoBytes = Array[0..32000] Of Byte;
+ PUndoBytes = ^TUndoBytes;
+
+Var
+ UndoStk  : Array[1..UNDO_MAX] Of PSnap;
+ RedoStk  : Array[1..UNDO_MAX] Of PSnap;
+ UndoN    : Integer;
+ RedoN    : Integer;
+ UndoPend : PSnap;
+ UndoH0   : LongInt;
+ UndoSkip : Boolean;
+
+{ Somme de controle (Fletcher) d'un bloc de moins de 32000 octets }
+Function UndoSum(P: Pointer; N: Integer; H: LongInt): LongInt;
+Var I: Integer; A, B: LongInt;
+Begin
+ A := H And $FFFF; B := (H Shr 16) And $FFFF;
+ For I := 0 To N - 1 Do Begin
+  A := A + PUndoBytes(P)^[I];
+  B := B + A;
+ End;
+ A := A Mod 65521; B := B Mod 65521;
+ UndoSum := (B Shl 16) Or A;
+End;
+
+Function UndoHash: LongInt;
+Var I, N: Integer; H: LongInt;
+Begin
+ {$IFDEF FPC}
+ N := Integer(PtrUInt(@Project.Tasks) - PtrUInt(@Project));
+ {$ELSE}
+ N := Ofs(Project.Tasks) - Ofs(Project);
+ {$ENDIF}
+ H := UndoSum(@Project, N, 1);
+ For I := 1 To Project.TaskCount Do
+  If Project.Tasks[I] <> Nil Then
+   H := UndoSum(Project.Tasks[I], SizeOf(TTask), H);
+ For I := 1 To Project.ResCount Do
+  If Project.Resources[I] <> Nil Then
+   H := UndoSum(Project.Resources[I], SizeOf(TResource), H);
+ For I := 1 To Project.AsgCount Do
+  If Project.Assignments[I] <> Nil Then
+   H := UndoSum(Project.Assignments[I], SizeOf(TAssignment), H);
+ For I := 1 To Project.CalCount Do
+  If Project.Calendars[I] <> Nil Then
+   H := UndoSum(Project.Calendars[I], SizeOf(TCalendar), H);
+ For I := 1 To CosNProc Do H := UndoSum(@CosProcs^[I], SizeOf(TCosProc), H);
+ For I := 1 To CosNMove Do H := UndoSum(@CosMoves^[I], SizeOf(TCosMove), H);
+ H := UndoSum(@CosNProc, SizeOf(CosNProc), H);
+ H := UndoSum(@FpaN, SizeOf(FpaN), H);
+ For I := 1 To FpaN Do H := UndoSum(@FpaItems^[I], SizeOf(TFpaItem), H);
+ UndoHash := H;
+End;
+
+Function SnapTake: PSnap;
+Var S: PSnap; I: Integer; P: Pointer;
+Begin
+ GetMem(S, SizeOf(TSnap));
+ S^.Hdr := Project;
+ S^.Sel := CurTaskIdx;
+ S^.Bytes := SizeOf(TSnap);
+ For I := 1 To Project.TaskCount Do
+  If Project.Tasks[I] <> Nil Then Begin
+   GetMem(P, SizeOf(TTask));
+   Move(Project.Tasks[I]^, P^, SizeOf(TTask));
+   S^.Hdr.Tasks[I] := P;
+   Inc(S^.Bytes, SizeOf(TTask));
+  End;
+ For I := 1 To Project.ResCount Do
+  If Project.Resources[I] <> Nil Then Begin
+   GetMem(P, SizeOf(TResource));
+   Move(Project.Resources[I]^, P^, SizeOf(TResource));
+   S^.Hdr.Resources[I] := P;
+   Inc(S^.Bytes, SizeOf(TResource));
+  End;
+ For I := 1 To Project.AsgCount Do
+  If Project.Assignments[I] <> Nil Then Begin
+   GetMem(P, SizeOf(TAssignment));
+   Move(Project.Assignments[I]^, P^, SizeOf(TAssignment));
+   S^.Hdr.Assignments[I] := P;
+   Inc(S^.Bytes, SizeOf(TAssignment));
+  End;
+ For I := 1 To Project.CalCount Do
+  If Project.Calendars[I] <> Nil Then Begin
+   GetMem(P, SizeOf(TCalendar));
+   Move(Project.Calendars[I]^, P^, SizeOf(TCalendar));
+   S^.Hdr.Calendars[I] := P;
+   Inc(S^.Bytes, SizeOf(TCalendar));
+  End;
+ S^.NP := CosNProc; S^.NM := CosNMove; S^.NR := CosNReq; S^.NF := FpaN;
+ S^.CHPC := CosHPC; S^.CPur := CosPurpose; S^.CScope := CosScope;
+ S^.CMsg := CosMsgExit;
+ S^.FHPF := FpaHPF; S^.FAdj := FpaUseAdj;
+ For I := 1 To 14 Do S^.FGsc[I] := FpaGsc[I];
+ S^.BP := Nil; S^.BM := Nil; S^.BR := Nil; S^.BF := Nil;
+ If CosNProc > 0 Then Begin
+  GetMem(S^.BP, CosNProc * SizeOf(TCosProc));
+  Move(CosProcs^, S^.BP^, CosNProc * SizeOf(TCosProc));
+  Inc(S^.Bytes, CosNProc * SizeOf(TCosProc));
+ End;
+ If CosNMove > 0 Then Begin
+  GetMem(S^.BM, CosNMove * SizeOf(TCosMove));
+  Move(CosMoves^, S^.BM^, CosNMove * SizeOf(TCosMove));
+  Inc(S^.Bytes, CosNMove * SizeOf(TCosMove));
+ End;
+ If CosNReq > 0 Then Begin
+  GetMem(S^.BR, CosNReq * SizeOf(TCosReq));
+  Move(CosReqs^, S^.BR^, CosNReq * SizeOf(TCosReq));
+  Inc(S^.Bytes, CosNReq * SizeOf(TCosReq));
+ End;
+ If FpaN > 0 Then Begin
+  GetMem(S^.BF, FpaN * SizeOf(TFpaItem));
+  Move(FpaItems^, S^.BF^, FpaN * SizeOf(TFpaItem));
+  Inc(S^.Bytes, FpaN * SizeOf(TFpaItem));
+ End;
+ SnapTake := S;
+End;
+
+Procedure SnapFree(S: PSnap);
+Var I: Integer;
+Begin
+ If S = Nil Then Exit;
+ For I := 1 To S^.Hdr.TaskCount Do
+  If S^.Hdr.Tasks[I] <> Nil Then FreeMem(S^.Hdr.Tasks[I], SizeOf(TTask));
+ For I := 1 To S^.Hdr.ResCount Do
+  If S^.Hdr.Resources[I] <> Nil Then
+   FreeMem(S^.Hdr.Resources[I], SizeOf(TResource));
+ For I := 1 To S^.Hdr.AsgCount Do
+  If S^.Hdr.Assignments[I] <> Nil Then
+   FreeMem(S^.Hdr.Assignments[I], SizeOf(TAssignment));
+ For I := 1 To S^.Hdr.CalCount Do
+  If S^.Hdr.Calendars[I] <> Nil Then
+   FreeMem(S^.Hdr.Calendars[I], SizeOf(TCalendar));
+ If S^.BP <> Nil Then FreeMem(S^.BP, S^.NP * SizeOf(TCosProc));
+ If S^.BM <> Nil Then FreeMem(S^.BM, S^.NM * SizeOf(TCosMove));
+ If S^.BR <> Nil Then FreeMem(S^.BR, S^.NR * SizeOf(TCosReq));
+ If S^.BF <> Nil Then FreeMem(S^.BF, S^.NF * SizeOf(TFpaItem));
+ FreeMem(S, SizeOf(TSnap));
+End;
+
+{ Remplace le projet par l'instantane (qui est consomme) }
+Procedure SnapRestore(S: PSnap; Own: Boolean);
+Var FN: String[80]; I: Integer;
+Begin
+ FN := Project.FileName;
+ FreeProject;
+ Project := S^.Hdr;
+ If Not Own Then Begin
+  Project.FileName := FN;
+  Project.Dirty := True;
+ End;
+ CosNProc := S^.NP; CosNMove := S^.NM; CosNReq := S^.NR; FpaN := S^.NF;
+ CosHPC := S^.CHPC; CosPurpose := S^.CPur; CosScope := S^.CScope;
+ CosMsgExit := S^.CMsg;
+ FpaHPF := S^.FHPF; FpaUseAdj := S^.FAdj;
+ For I := 1 To 14 Do FpaGsc[I] := S^.FGsc[I];
+ If S^.BP <> Nil Then Begin
+  Move(S^.BP^, CosProcs^, S^.NP * SizeOf(TCosProc));
+  FreeMem(S^.BP, S^.NP * SizeOf(TCosProc));
+ End;
+ If S^.BM <> Nil Then Begin
+  Move(S^.BM^, CosMoves^, S^.NM * SizeOf(TCosMove));
+  FreeMem(S^.BM, S^.NM * SizeOf(TCosMove));
+ End;
+ If S^.BR <> Nil Then Begin
+  Move(S^.BR^, CosReqs^, S^.NR * SizeOf(TCosReq));
+  FreeMem(S^.BR, S^.NR * SizeOf(TCosReq));
+ End;
+ If S^.BF <> Nil Then Begin
+  Move(S^.BF^, FpaItems^, S^.NF * SizeOf(TFpaItem));
+  FreeMem(S^.BF, S^.NF * SizeOf(TFpaItem));
+ End;
+ CurTaskIdx := S^.Sel;
+ FreeMem(S, SizeOf(TSnap));
+End;
+
+Procedure UndoDropOldest;
+Var I: Integer;
+Begin
+ If UndoN < 1 Then Exit;
+ SnapFree(UndoStk[1]);
+ For I := 1 To UndoN - 1 Do UndoStk[I] := UndoStk[I + 1];
+ Dec(UndoN);
+End;
+
+Function UndoTotal: LongInt;
+Var I: Integer; N: LongInt;
+Begin
+ N := 0;
+ For I := 1 To UndoN Do N := N + UndoStk[I]^.Bytes;
+ For I := 1 To RedoN Do N := N + RedoStk[I]^.Bytes;
+ UndoTotal := N;
+End;
+
+Procedure RedoClear;
+Var I: Integer;
+Begin
+ For I := 1 To RedoN Do Begin SnapFree(RedoStk[I]); RedoStk[I] := Nil; End;
+ RedoN := 0;
+End;
+
+Procedure UndoPush(S: PSnap);
+Begin
+ RedoClear;
+ If UndoN >= UNDO_MAX Then UndoDropOldest;
+ Inc(UndoN);
+ UndoStk[UndoN] := S;
+ While (UndoN > 1) And (UndoTotal > UNDO_BUDGET) Do UndoDropOldest;
+End;
+
+Procedure UndoReset;
+Var I: Integer;
+Begin
+ For I := 1 To UndoN Do Begin SnapFree(UndoStk[I]); UndoStk[I] := Nil; End;
+ UndoN := 0;
+ RedoClear;
+ If UndoPend <> Nil Then SnapFree(UndoPend);
+ UndoPend := Nil;
+ UndoSkip := False;
+End;
+
+{ Appele avant le traitement d'un evenement de l'utilisateur }
+Procedure UndoBegin;
+Begin
+ If UndoPend <> Nil Then Exit;
+ UndoH0 := UndoHash;
+ UndoPend := SnapTake;
+End;
+
+{ Appele apres le traitement : conserve l'instantane si le projet a change }
+Procedure UndoEnd;
+Begin
+ If UndoPend = Nil Then Exit;
+ If UndoSkip Or (UndoHash = UndoH0) Then SnapFree(UndoPend)
+ Else Begin
+  Project.Dirty := True;
+  UndoPush(UndoPend);
+ End;
+ UndoPend := Nil;
+ UndoSkip := False;
+End;
+
 Procedure InitProject;
 Var C: PCalendar; CI: Integer;
 Begin
+ UndoReset;
  FreeProject;
  FreePictures;
  CosClear;
@@ -2461,7 +2761,8 @@ Begin
  Project.Resources[Project.ResCount] := R;
 End;
 
-Procedure SetPredecessor(TaskIdx, PredTaskId: Integer; LinkTyp: Byte; Lag: Integer);
+Procedure SetPredecessor(TaskIdx, PredTaskId: Integer; LinkTyp: Byte;
+  Lag: Integer);
 Var T: PTask; I: Integer;
 Begin
  If (TaskIdx < 1) Or (TaskIdx > Project.TaskCount) Then Exit;
@@ -2559,7 +2860,8 @@ Begin
   End;
   Case T^.ConstraintTyp Of
    CT_MSO, CT_SNET: If T^.ConstraintDt > ES Then ES := T^.ConstraintDt;
-   CT_MFO:          If T^.ConstraintDt - Dd + 1 > ES Then ES := T^.ConstraintDt - Dd + 1;
+   CT_MFO:          If T^.ConstraintDt - Dd + 1 > ES
+     Then ES := T^.ConstraintDt - Dd + 1;
   End;
   T^.EarlyStart := ES;
   If Dd > 0 Then T^.EarlyFinish := ES + Dd - 1 Else T^.EarlyFinish := ES;
@@ -2616,7 +2918,8 @@ Begin
   End;
   Case T^.ConstraintTyp Of
    CT_MFO, CT_FNLT: If T^.ConstraintDt < LF Then LF := T^.ConstraintDt;
-   CT_MSO:          If T^.ConstraintDt + Dd - 1 < LF Then LF := T^.ConstraintDt + Dd - 1;
+   CT_MSO:          If T^.ConstraintDt + Dd - 1 < LF Then LF := T^.ConstraintDt
+     + Dd - 1;
   End;
   T^.LateFinish := LF;
   If Dd > 0 Then T^.LateStart := LF - Dd + 1 Else T^.LateStart := LF;
@@ -2682,7 +2985,8 @@ Begin
   T^.BaselineWork   := T^.Work;
   T^.BaselineCost   := T^.Cost;
  End;
- StatusMsg := 'Planning de base enregistre (' + IntToStr(Project.TaskCount) + ' taches)';
+ StatusMsg := 'Planning de base enregistre (' + IntToStr(Project.TaskCount) +
+   ' taches)';
  NeedStatRedraw := True;
 End;
 
@@ -2831,7 +3135,8 @@ Begin
   Inc(Conflicts);
  End;
  CPMRecompute;
- StatusMsg := 'Nivellement : ' + IntToStr(Conflicts) + ' decalage(s) applique(s)';
+ StatusMsg := 'Nivellement : ' + IntToStr(Conflicts) +
+   ' decalage(s) applique(s)';
  NeedFullRedraw := True;
 End;
 
@@ -2959,15 +3264,24 @@ End;
 Procedure InitColumns;
 Begin
  ColCount := 0;
- Inc(ColCount); Cols[ColCount].Title := 'ID';    Cols[ColCount].Width :=  24; Cols[ColCount].Field := FLD_ID;
- Inc(ColCount); Cols[ColCount].Title := ' ';     Cols[ColCount].Width :=  14; Cols[ColCount].Field := FLD_IND;
- Inc(ColCount); Cols[ColCount].Title := 'Nom de la tache'; Cols[ColCount].Width := 130; Cols[ColCount].Field := FLD_NAME;
- Inc(ColCount); Cols[ColCount].Title := 'Duree'; Cols[ColCount].Width :=  40; Cols[ColCount].Field := FLD_DUR;
- Inc(ColCount); Cols[ColCount].Title := 'Debut'; Cols[ColCount].Width :=  56; Cols[ColCount].Field := FLD_START;
- Inc(ColCount); Cols[ColCount].Title := 'Fin';   Cols[ColCount].Width :=  56; Cols[ColCount].Field := FLD_FINISH;
- Inc(ColCount); Cols[ColCount].Title := 'Pred.'; Cols[ColCount].Width :=  40; Cols[ColCount].Field := FLD_PRED;
- Inc(ColCount); Cols[ColCount].Title := 'Ressources'; Cols[ColCount].Width := 80; Cols[ColCount].Field := FLD_RES;
- Inc(ColCount); Cols[ColCount].Title := '%';     Cols[ColCount].Width :=  28; Cols[ColCount].Field := FLD_PERCENT;
+ Inc(ColCount); Cols[ColCount].Title := 'ID';    Cols[ColCount].Width :=  24;
+   Cols[ColCount].Field := FLD_ID;
+ Inc(ColCount); Cols[ColCount].Title := ' ';     Cols[ColCount].Width :=  14;
+   Cols[ColCount].Field := FLD_IND;
+ Inc(ColCount); Cols[ColCount].Title := 'Nom de la tache';
+   Cols[ColCount].Width := 130; Cols[ColCount].Field := FLD_NAME;
+ Inc(ColCount); Cols[ColCount].Title := 'Duree'; Cols[ColCount].Width :=  40;
+   Cols[ColCount].Field := FLD_DUR;
+ Inc(ColCount); Cols[ColCount].Title := 'Debut'; Cols[ColCount].Width :=  56;
+   Cols[ColCount].Field := FLD_START;
+ Inc(ColCount); Cols[ColCount].Title := 'Fin';   Cols[ColCount].Width :=  56;
+   Cols[ColCount].Field := FLD_FINISH;
+ Inc(ColCount); Cols[ColCount].Title := 'Pred.'; Cols[ColCount].Width :=  40;
+   Cols[ColCount].Field := FLD_PRED;
+ Inc(ColCount); Cols[ColCount].Title := 'Ressources';
+   Cols[ColCount].Width := 80; Cols[ColCount].Field := FLD_RES;
+ Inc(ColCount); Cols[ColCount].Title := '%';     Cols[ColCount].Width :=  28;
+   Cols[ColCount].Field := FLD_PERCENT;
 End;
 
 Function FpaTaskPts(T: PTask): LongInt;
@@ -3021,7 +3335,8 @@ Begin
                End;
   FLD_DUR:     Begin
                 If T^.Duration = 0 Then S := '0 j'
-                Else If T^.Duration Mod 10 = 0 Then S := IntToStr(T^.Duration Div 10) + ' j'
+                Else If T^.Duration Mod 10 = 0
+                  Then S := IntToStr(T^.Duration Div 10) + ' j'
                 Else S := IntToStr(T^.Duration Div 10) + ',' +
                           IntToStr(T^.Duration Mod 10) + ' j';
                End;
@@ -3098,7 +3413,8 @@ End;
 {                       MENU                                             }
 { ====================================================================== }
 
-Procedure AddMenuItem(M: Integer; Const Cap, Sh: String; Sep: Boolean; Act: Integer);
+Procedure AddMenuItem(M: Integer; Const Cap, Sh: String; Sep: Boolean;
+  Act: Integer);
 Var I: Integer;
 Begin
  If Menus[M].Count >= 24 Then Exit;
@@ -3287,6 +3603,7 @@ Begin
  Inc(MenuCount);
  Menus[MenuCount].Caption := 'Fe~n~etre';
  Menus[MenuCount].Hotkey  := 'N';
+ WinMenuIdx := MenuCount;
  AddMenuItem(MenuCount, 'Nouvelle fenetre', '', False, ACT_WIN_NEW);
  AddMenuItem(MenuCount, 'Reorganiser',      '', False, ACT_WIN_ARR);
 
@@ -3297,7 +3614,8 @@ Begin
  AddMenuItem(MenuCount, 'Tutoriel',         '',  False, ACT_HELP_TUTOR);
  AddMenuItem(MenuCount, '-', '', True, 0);
  AddMenuItem(MenuCount, 'A propos...',      '',  False, ACT_HELP_ABOUT);
- If RibbonMode Then Begin Menus[2].Caption:='Accu~e~il';Menus[10].Caption:='Aide';End;
+ If RibbonMode Then Begin Menus[2].Caption:='Accu~e~il';
+   Menus[10].Caption:='Aide';End;
 End;
 
 Function MenuCaptionWidth(Const S: String): Integer;
@@ -3345,7 +3663,8 @@ Begin
  FillBox(0, MenuY1, SCREEN_W - 1, MenuY2, CLR_MENU_BG);
  HLine(0, SCREEN_W - 1, MenuY2, CLR_WIN_LO);
  For I := 1 To MenuCount Do Begin
-  If (I = MenuOpen) Or (RibbonMode And (I=RibbonTab)) Then Begin Bg := CLR_MENU_SEL_BG; Fg := CLR_MENU_SEL_FG; End
+  If (I = MenuOpen) Or (RibbonMode And (I=RibbonTab)) Then
+    Begin Bg := CLR_MENU_SEL_BG; Fg := CLR_MENU_SEL_FG; End
   Else If I = MenuHover Then Begin Bg := CLR_DGRAY; Fg := CLR_WHITE; End
   Else Begin Bg := CLR_MENU_BG; Fg := CLR_MENU_FG; End;
   FillBox(Menus[I].X1, MenuY1 + 1, Menus[I].X2, MenuY2 - 1, Bg);
@@ -3401,8 +3720,10 @@ Begin
  M := MenuOpen;
  ComputeDropLayout(M);
  HideMouse;
- FillBox(DropX + 3, DropY + DropH, DropX + DropW + 3, DropY + DropH + 2, CLR_BLACK);
- FillBox(DropX + DropW, DropY + 3, DropX + DropW + 2, DropY + DropH + 2, CLR_BLACK);
+ FillBox(DropX + 3, DropY + DropH, DropX + DropW + 3, DropY + DropH + 2,
+   CLR_BLACK);
+ FillBox(DropX + DropW, DropY + 3, DropX + DropW + 2, DropY + DropH + 2,
+   CLR_BLACK);
  DrawRaised(DropX, DropY, DropX + DropW, DropY + DropH,
             CLR_MENU_BG, CLR_WIN_HI, CLR_WIN_LO);
  Y := DropY + 2;
@@ -3413,7 +3734,8 @@ Begin
    HLine(DropX + 4, DropX + DropW - 4, Y + 3, CLR_WIN_HI);
   End
   Else Begin
-   If I = MenuItemHover Then Begin Bg := CLR_MENU_SEL_BG; Fg := CLR_MENU_SEL_FG; End
+   If I = MenuItemHover Then Begin Bg := CLR_MENU_SEL_BG; Fg := CLR_MENU_SEL_FG;
+     End
    Else Begin Bg := CLR_MENU_BG; Fg := CLR_MENU_FG; End;
    FillBox(DropX + 2, Y, DropX + DropW - 2, Y + Ih - 1, Bg);
    DrawMenuCaption(DropX + 8, Y + 2, Menus[M].Items[I].Caption, Fg);
@@ -3518,28 +3840,21 @@ End;
 
 Function RibbonActionEnabled(A: Integer): Boolean;
 Begin
- RibbonActionEnabled:=False;
- Case A Of
-  ACT_NEW,ACT_OPEN,ACT_SAVE,ACT_SAVEAS,ACT_QUIT,ACT_HELP_ABOUT,ACT_INS_TASK,ACT_DELETE,ACT_INDENT,ACT_OUTDENT,
-  ACT_LINK,ACT_UNLINK,ACT_ZOOM_IN,ACT_ZOOM_OUT,ACT_ZOOM_FIT,ACT_SCROLL_TASK,ACT_VIEW_GANTT,ACT_VIEW_NET,
-  ACT_VIEW_RES,ACT_VIEW_USAGE,ACT_VIEW_CAL,ACT_PROJ_INFO,ACT_PROPS,ACT_CUT,ACT_COPY,ACT_PASTE,ACT_TASKINFO,ACT_RES_SHEET,ACT_TOOL_BASE,
-  ACT_TOOL_LEVEL,ACT_TOOL_TRACK,ACT_INS_PIC,ACT_PRINT,ACT_REPORTS,ACT_RPT_SUM,ACT_RPT_TASKS,ACT_RPT_CRIT,
-  ACT_RPT_RES,ACT_RPT_COST,ACT_RPT_MS,ACT_HELP_TOPIC,ACT_HELP_TUTOR,
-  ACT_COS_EDIT..ACT_FPA_COL:
-   RibbonActionEnabled:=True;
- End;
+ RibbonActionEnabled := A <> ACT_NONE;
 End;
 Function RibbonItemCount: Integer;
 Var I,N: Integer;
 Begin
- N:=0;For I:=1 To Menus[RibbonTab].Count Do If Not Menus[RibbonTab].Items[I].IsSep Then Inc(N);
+ N:=0;For I:=1 To Menus[RibbonTab].Count
+   Do If Not Menus[RibbonTab].Items[I].IsSep Then Inc(N);
  RibbonItemCount:=N;
 End;
 Function RibbonMenuItem(Index: Integer): Integer;
 Var I,N: Integer;
 Begin
  N:=0;RibbonMenuItem:=0;
- For I:=1 To Menus[RibbonTab].Count Do If Not Menus[RibbonTab].Items[I].IsSep Then Begin
+ For I:=1 To Menus[RibbonTab].Count Do If Not Menus[RibbonTab].Items[I].IsSep
+   Then Begin
   Inc(N);If N=Index Then Begin RibbonMenuItem:=I;Exit;End;
  End;
 End;
@@ -3563,14 +3878,16 @@ Begin
  RibbonHitAt:=0;If Not RibbonMode Then Exit;
  For I:=1 To RibbonItemCount Do Begin
   RibbonButtonBox(I,BX,BY,W,H);
-  If (X>=BX) And (X<BX+W-4) And (Y>=BY) And (Y<BY+H-2) Then Begin RibbonHitAt:=I;Exit;End;
+  If (X>=BX) And (X<BX+W-4) And (Y>=BY) And (Y<BY+H-2) Then
+    Begin RibbonHitAt:=I;Exit;End;
  End;
 End;
 Function RibbonActionIcon(A: Integer): Integer;
 Var I,N: Integer;
 Begin
  N:=ICO_INFO;
- For I:=1 To ToolCount Do If Not Tools[I].IsSep And (Tools[I].Action=A) Then N:=Tools[I].Icon;
+ For I:=1 To ToolCount Do If Not Tools[I].IsSep And (Tools[I].Action=A)
+   Then N:=Tools[I].Icon;
  Case A Of
   ACT_SAVEAS: N:=ICO_SAVE;ACT_INS_RES,ACT_TOOL_RES,ACT_RES_SHEET: N:=ICO_RES;
   ACT_HELP_ABOUT,ACT_HELP_TUTOR: N:=ICO_HELP;
@@ -3595,10 +3912,12 @@ Begin
    FillBox(X,Y,X+W-5,Y+H-3,CLR_MENU_SEL_BG);Color:=CLR_WHITE;
   End;
   RibbonInk:=-1;If Color<>CLR_BLACK Then RibbonInk:=Color;
-  DrawIcon(RibbonActionIcon(Menus[RibbonTab].Items[Item].Action),X+4,Y+2);RibbonInk:=-1;
+  DrawIcon(RibbonActionIcon(Menus[RibbonTab].Items[Item].Action),X+4,Y+2);
+    RibbonInk:=-1;
   Caption:=Menus[RibbonTab].Items[Item].Caption;
   If TextWidth(Caption)>W-34 Then Begin
-   While (Length(Caption)>0) And (TextWidth(Caption+'...')>W-34) Do Delete(Caption,Length(Caption),1);
+   While (Length(Caption)>0) And (TextWidth(Caption+'...')>W-34)
+     Do Delete(Caption,Length(Caption),1);
    Caption:=Caption+'...';
   End;
   SetColor(Color);OutTextXY(X+26,Y+7,Caption);
@@ -3678,6 +3997,19 @@ End;
 {                       GRILLE DES TACHES                                }
 { ====================================================================== }
 
+Procedure FmtDefaults;
+Begin
+ CLR_GRID_HDR_BG := 8;  CLR_GRID_BG := 15;   CLR_GRID_ALT := 7;
+ CLR_GRID_TEXT := 0;    CLR_GRID_LINE := 7;  CLR_GANTT_BG := 15;
+ CLR_GANTT_HDR_BG := 8; CLR_GANTT_GRID := 7; CLR_GANTT_BAR := 1;
+ CLR_GANTT_SUM := 0;    CLR_GANTT_CRIT := 4; CLR_GANTT_PROG := 14;
+ CLR_GANTT_MS := 4;     CLR_GANTT_LINK := 8; CLR_GANTT_TODAY := 4;
+ FmtCrit := CLR_RED; FmtSumCol := 0; FmtMsCol := 0; FmtBoldSum := False;
+ FmtShowProg := True; FmtShowLinks := True; FmtShowToday := True;
+ FmtShowWE := True; FmtGanttV := True; FmtGanttH := True;
+ FmtGridCols := True; FmtGridRows := True; FmtTsTop := 0; FmtTsBot := 0;
+End;
+
 Procedure DrawGridHeader;
 Var I, X, W, Bg: Integer;
 Begin
@@ -3707,9 +4039,14 @@ Begin
  End;
  T := Project.Tasks[TaskIdx];
  If T = Nil Then Exit;
- If TaskIdx = CurTaskIdx Then Begin Bg := CLR_GRID_SEL_BG; Fg := CLR_GRID_SEL_FG; End
+ If TaskIdx = CurTaskIdx Then Begin Bg := CLR_GRID_SEL_BG;
+   Fg := CLR_GRID_SEL_FG; End
  Else Begin Bg := CLR_GRID_BG; Fg := CLR_GRID_TEXT; End;
- If (T^.Critical) And (Not T^.IsSummary) And (TaskIdx <> CurTaskIdx) Then Fg := CLR_RED;
+ If TaskIdx <> CurTaskIdx Then Begin
+  If T^.IsSummary Then Fg := FmtSumCol
+  Else If T^.IsMilestone Then Fg := FmtMsCol;
+  If (T^.Critical) And (Not T^.IsSummary) Then Fg := FmtCrit;
+ End;
  FillBox(GridX1, Y, GridX2, Y + ROW_H - 1, Bg);
  X := GridX1 - GridScrollX;
  For I := 1 To ColCount Do Begin
@@ -3718,11 +4055,14 @@ Begin
   If (X + W >= GridX1) And (X <= GridX2) Then Begin
    SetColor(Fg);
    OutTextXY(MaxI(X + 3, GridX1 + 3), Y + 2, ClipStr(S, W - 6));
-   VLine(MinI(X + W - 1, GridX2), Y, Y + ROW_H - 1, CLR_GRID_LINE);
+   If FmtBoldSum And T^.IsSummary Then
+    OutTextXY(MaxI(X + 3, GridX1 + 3) + 1, Y + 2, ClipStr(S, W - 6));
+   If FmtGridCols Then
+    VLine(MinI(X + W - 1, GridX2), Y, Y + ROW_H - 1, CLR_GRID_LINE);
   End;
   X := X + W;
  End;
- HLine(GridX1, GridX2, Y + ROW_H - 1, CLR_GRID_LINE);
+ If FmtGridRows Then HLine(GridX1, GridX2, Y + ROW_H - 1, CLR_GRID_LINE);
 End;
 
 Procedure DrawGrid;
@@ -3747,7 +4087,7 @@ End;
 
 Procedure DrawGanttHeader;
 Var D: TDate; X, Y, Y2, Y3: Integer; Y0, M0, D0: Integer; Lab: String;
-    PrevMonth, PrevYear: Integer;
+    PrevMonth, PrevYear, Wd: Integer; NewTop: Boolean;
 Begin
  Y := GanttHdrY1;
  Y2 := Y + 11;
@@ -3758,24 +4098,51 @@ Begin
  X := GanttX1;
  While X < GanttX2 Do Begin
   JDNToDate(D, Y0, M0, D0);
-  If DayPx >= 12 Then Begin
-   SetColor(CLR_GANTT_HDR_FG);
-   Lab := IntToStr(D0);
-   OutTextXY(X + (DayPx - TextWidth(Lab)) Div 2, Y2 + 3, Lab);
-  End
-  Else If DayPx >= 4 Then Begin
-   Lab := DayShortName(DayOfWeek(D));
-   SetColor(CLR_GANTT_HDR_FG);
-   OutTextXY(X + (DayPx - TextWidth(Lab)) Div 2, Y2 + 3, Lab);
+  Wd := DayOfWeek(D);
+  { niveau inferieur }
+  Case FmtTsBot Of
+   1: If DayPx >= 10 Then Begin
+       SetColor(CLR_GANTT_HDR_FG);
+       Lab := IntToStr(D0);
+       OutTextXY(X + (DayPx - TextWidth(Lab)) Div 2, Y2 + 3, Lab);
+      End;
+   2: If DayPx >= 6 Then Begin
+       SetColor(CLR_GANTT_HDR_FG);
+       Lab := DayShortName(Wd);
+       If DayPx < 24 Then Lab := Copy(Lab, 1, 1);
+       OutTextXY(X + (DayPx - TextWidth(Lab)) Div 2, Y2 + 3, Lab);
+      End;
+   3: ;
+  Else
+   If DayPx >= 12 Then Begin
+    SetColor(CLR_GANTT_HDR_FG);
+    Lab := IntToStr(D0);
+    OutTextXY(X + (DayPx - TextWidth(Lab)) Div 2, Y2 + 3, Lab);
+   End
+   Else If DayPx >= 4 Then Begin
+    Lab := DayShortName(Wd);
+    SetColor(CLR_GANTT_HDR_FG);
+    OutTextXY(X + (DayPx - TextWidth(Lab)) Div 2, Y2 + 3, Lab);
+   End;
   End;
-  If (M0 <> PrevMonth) Or (Y0 <> PrevYear) Then Begin
-   If PrevMonth <> -1 Then VLine(X, Y, Y2, CLR_GANTT_HDR_FG);
-   Lab := MonthName(M0) + ' ' + IntToStr(Y0);
+  { niveau superieur }
+  Case FmtTsTop Of
+   1: NewTop := (Y0 <> PrevYear);
+   2: NewTop := (Wd = 1) Or (X = GanttX1);
+  Else NewTop := (M0 <> PrevMonth) Or (Y0 <> PrevYear);
+  End;
+  If NewTop Then Begin
+   If (PrevMonth <> -1) Then VLine(X, Y, Y2, CLR_GANTT_HDR_FG);
+   Case FmtTsTop Of
+    1: Lab := IntToStr(Y0);
+    2: Lab := IntToStr(D0) + ' ' + MonthName(M0);
+   Else Lab := MonthName(M0) + ' ' + IntToStr(Y0);
+   End;
    SetColor(CLR_GANTT_HDR_FG);
    OutTextXY(X + 3, Y + 2, Lab);
-   PrevMonth := M0; PrevYear := Y0;
   End;
-  VLine(X, Y2, Y3, CLR_WIN_LO);
+  PrevMonth := M0; PrevYear := Y0;
+  If FmtTsBot <> 3 Then VLine(X, Y2, Y3, CLR_WIN_LO);
   Inc(X, DayPx);
   Inc(D);
  End;
@@ -3789,19 +4156,22 @@ Begin
  D := GanttOriginDt;
  X := GanttX1;
  While X < GanttX2 Do Begin
-  If (Not IsWeekDay(D)) And (DayPx >= 3) Then
+  If FmtShowWE And (Not IsWeekDay(D)) And (DayPx >= 3) Then
    FillBox(X, GanttBodyY1, X + DayPx - 1, GanttBodyY2, CLR_GRID_ALT);
-  If DayPx >= 8 Then VLine(X, GanttBodyY1, GanttBodyY2, CLR_GANTT_GRID);
+  If FmtGanttV And (DayPx >= 8) Then
+   VLine(X, GanttBodyY1, GanttBodyY2, CLR_GANTT_GRID);
   Inc(X, DayPx);
   Inc(D);
  End;
- If Project.CurrentDt >= GanttOriginDt Then Begin
+ If FmtShowToday And (Project.CurrentDt >= GanttOriginDt) Then Begin
   X := DateToX(Project.CurrentDt);
   If (X >= GanttX1) And (X <= GanttX2) Then
    VLine(X, GanttBodyY1, GanttBodyY2, CLR_GANTT_TODAY);
  End;
- For Y := 0 To VisibleRowCount Do
-  HLine(GanttX1, GanttX2, GanttBodyY1 + Y * ROW_H + ROW_H - 1, CLR_GANTT_GRID);
+ If FmtGanttH Then
+  For Y := 0 To VisibleRowCount Do
+   HLine(GanttX1, GanttX2, GanttBodyY1 + Y * ROW_H + ROW_H - 1,
+         CLR_GANTT_GRID);
 End;
 
 Procedure DrawGanttBar(RowIdx, TaskIdx: Integer);
@@ -3846,7 +4216,7 @@ Begin
   If T^.Critical Then FillBox(X1, BarY1, X2, BarY2, CLR_GANTT_CRIT)
   Else FillBox(X1, BarY1, X2, BarY2, CLR_GANTT_BAR);
   FrameBox(X1, BarY1, X2, BarY2, CLR_BLACK);
-  If T^.PercentDone > 0 Then Begin
+  If FmtShowProg And (T^.PercentDone > 0) Then Begin
    ProgX := X1 + Integer(LongInt(X2 - X1) * LongInt(T^.PercentDone) Div 100);
    FillBox(X1 + 1, BarY1 + 2, ProgX, BarY2 - 2, CLR_GANTT_PROG);
   End;
@@ -3857,12 +4227,14 @@ Procedure DrawGanttLinks;
 Var I, J, Vis, RowSrc, RowDst: Integer; T, U: PTask;
     Xs, Xd, Ys, Yd, XMid: Integer;
 Begin
+ If Not FmtShowLinks Then Exit;
  Vis := VisibleRowCount;
  For I := 1 To Project.TaskCount Do Begin
   T := Project.Tasks[I];
   If T = Nil Then Continue;
   For J := 1 To T^.PredCount Do Begin
-   If (T^.Pred[J].TaskId < 1) Or (T^.Pred[J].TaskId > Project.TaskCount) Then Continue;
+   If (T^.Pred[J].TaskId < 1) Or (T^.Pred[J].TaskId > Project.TaskCount)
+     Then Continue;
    U := Project.Tasks[T^.Pred[J].TaskId];
    If U = Nil Then Continue;
    RowSrc := T^.Pred[J].TaskId - 1 - GridScrollY;
@@ -4782,8 +5154,10 @@ Begin
  If T = '' Then Exit;
  I := 1;
  Whole := 0; Frac := 0; HasDot := False;
- While (I <= Length(T)) And ((T[I] In ['0'..'9']) Or (T[I] = ',') Or (T[I] = '.')) Do Begin
-  If (T[I] = ',') Or (T[I] = '.') Then Begin HasDot := True; Inc(I); Continue; End;
+ While (I <= Length(T)) And ((T[I] In ['0'..'9']) Or (T[I] = ',')
+   Or (T[I] = '.')) Do Begin
+  If (T[I] = ',') Or (T[I] = '.') Then Begin HasDot := True; Inc(I); Continue;
+    End;
   If Not HasDot Then Whole := Whole * 10 + LongInt(Ord(T[I]) - Ord('0'))
   Else If Frac = 0 Then Frac := LongInt(Ord(T[I]) - Ord('0'));
   Inc(I);
@@ -4955,7 +5329,8 @@ Begin
  FillBox(X1, Y1, X2, Y2, CLR_WHITE);
  FrameBox(X1, Y1, X2, Y2, CLR_BLACK);
  S := EditBuf;
- While (Length(S) > 0) And (TextWidth(S) > X2 - X1 - 8) Do S := Copy(S, 2, Length(S) - 1);
+ While (Length(S) > 0) And (TextWidth(S) > X2 - X1 - 8) Do S := Copy(S, 2,
+   Length(S) - 1);
  SetColor(CLR_BLACK);
  OutTextXY(X1 + 3, Y1 + 2, S);
  If BlinkState Then Begin
@@ -4982,7 +5357,8 @@ Begin
    #72,#80: Begin
              CommitEdit;
              If (K2 = #72) And (EditRow > 1) Then Dec(CurTaskIdx)
-             Else If (K2 = #80) And (EditRow < Project.TaskCount) Then Inc(CurTaskIdx);
+             Else If (K2 = #80) And (EditRow < Project.TaskCount)
+               Then Inc(CurTaskIdx);
              EnsureCurVisible;
             End;
   End;
@@ -5234,8 +5610,10 @@ Var X1, Y1, X2, Y2: Integer;
 
 Begin
  X1 := 140; Y1 := 80; X2 := 500; Y2 := 380;
- BtnOkX1 := X2 - 180; BtnOkY1 := Y2 - 38; BtnOkX2 := X2 - 110; BtnOkY2 := Y2 - 14;
- BtnCnX1 := X2 - 100; BtnCnY1 := Y2 - 38; BtnCnX2 := X2 - 30;  BtnCnY2 := Y2 - 14;
+ BtnOkX1 := X2 - 180; BtnOkY1 := Y2 - 38; BtnOkX2 := X2 - 110;
+   BtnOkY2 := Y2 - 14;
+ BtnCnX1 := X2 - 100; BtnCnY1 := Y2 - 38; BtnCnX2 := X2 - 30;
+   BtnCnY2 := Y2 - 14;
  BufTitle := Project.Title;
  BufMgr   := Project.Manager;
  BufComp  := Project.Company;
@@ -5343,7 +5721,8 @@ End;
 
 Function TotalEditMin: LongInt;
 Begin
- TotalEditMin := Project.EditMin + ((NowMinutes - PrSessionStart + 1440) Mod 1440);
+ TotalEditMin := Project.EditMin + ((NowMinutes - PrSessionStart +
+   1440) Mod 1440);
 End;
 
 Function Pad2(N: LongInt): String;
@@ -5459,7 +5838,8 @@ Begin
   If T^.IsSummary Then Inc(NS)
   Else Begin
    Inc(NT);
-   SumW := SumW + T^.Work; SumC := SumC + T^.Cost; SumP := SumP + T^.PercentDone;
+   SumW := SumW + T^.Work; SumC := SumC + T^.Cost;
+     SumP := SumP + T^.PercentDone;
   End;
   If T^.IsMilestone Then Inc(NM);
   If T^.Critical And (Not T^.IsSummary) Then Inc(NC);
@@ -5472,10 +5852,12 @@ Begin
      Else If Ext = '' Then GetPropStr := 'Fichier'
      Else GetPropStr := 'Fichier ' + Copy(Ext, 2, 8);
   3: If Project.FileName = '' Then GetPropStr := '-' Else GetPropStr := Dir;
-  4: If Found Then GetPropStr := IntToStr(SR.Size) + ' octets' Else GetPropStr := '-';
+  4: If Found Then GetPropStr := IntToStr(SR.Size) + ' octets'
+    Else GetPropStr := '-';
   5: If Project.CreatedDt > 0 Then GetPropStr := ShortDateStr(Project.CreatedDt)
      Else GetPropStr := '-';
-  6: If Found Then GetPropStr := FmtFileTime(SR.Time) Else GetPropStr := '(jamais enregistre)';
+  6: If Found Then GetPropStr := FmtFileTime(SR.Time)
+    Else GetPropStr := '(jamais enregistre)';
   7:  GetPropStr := BoolStr((PrAttr And $01) <> 0);
   8:  GetPropStr := BoolStr((PrAttr And $20) <> 0);
   9:  GetPropStr := BoolStr((PrAttr And $02) <> 0);
@@ -5507,7 +5889,8 @@ Begin
       Else GetPropStr := '0';
   40: GetPropStr := IntToStr(SumW Div 10);
   41: GetPropStr := Money2Str(SumC) + ' ' + Project.CurrSym;
-  42: If NT > 0 Then GetPropStr := IntToStr(SumP Div NT) + ' %' Else GetPropStr := '0 %';
+  42: If NT > 0 Then GetPropStr := IntToStr(SumP Div NT) + ' %'
+    Else GetPropStr := '0 %';
   43: GetPropStr := YesNo(Base);
   44: GetPropStr := IntToStr(TotalEditMin);
   45: GetPropStr := IntToStr(PicCount);
@@ -5554,7 +5937,8 @@ Begin
  V := StrToIntDef(TrimStr(S), Lo - 1);
  PrCheckNum := (V >= Lo) And (V <= Hi);
  If (V < Lo) Or (V > Hi) Then
-  Err := Nm + ' : valeur entre ' + IntToStr(Lo) + ' et ' + IntToStr(Hi) + ' requise.';
+  Err := Nm + ' : valeur entre ' + IntToStr(Lo) + ' et ' + IntToStr(Hi) +
+    ' requise.';
 End;
 
 { Valide (Apply = False) puis applique (Apply = True). Retourne '' si OK. }
@@ -5637,7 +6021,8 @@ Begin
  SetPropStr := Err;
 End;
 
-Procedure PrAdd(T, Id, Kind, Row: Integer; X, LW, EW: Integer; Const Lbl: String;
+Procedure PrAdd(T, Id, Kind, Row: Integer; X, LW, EW: Integer;
+  Const Lbl: String;
                 MaxLen: Integer; Const Ch: String);
 Begin
  If PrCount >= PR_MAXF Then Exit;
@@ -5717,11 +6102,13 @@ Begin
        'Duree fixe|Unites fixes|Travail fixe');
  PrAdd(4, 65, PK_NUM, 8, 0, 190, 100, 'Marge critique (jours) :', 3, '');
  PrAdd(4, 66, PK_CHOICE, 9, 0, 190, 250, 'Debut annee fiscale :', 0,
-       'Janvier|Fevrier|Mars|Avril|Mai|Juin|Juillet|Aout|Septembre|Octobre|Novembre|Decembre');
+       'Janvier|Fevrier|Mars|Avril|Mai|Juin|Juillet|Aout|Septembre|Octobre|' +
+         'Novembre|Decembre');
  PrAdd(4, 67, PK_CHOICE, 10, 0, 190, 250, 'Premier jour de semaine :', 0,
        'Dimanche|Lundi|Mardi|Mercredi|Jeudi|Vendredi|Samedi');
  PrAdd(4, 63, PK_BOOL, 12, 0, 0, 0, 'Calcul automatique du planning', 0, '');
- PrAdd(4, 64, PK_BOOL, 13, 0, 0, 0, 'Nouvelles taches planifiees automatiquement', 0, '');
+ PrAdd(4, 64, PK_BOOL, 13, 0, 0, 0,
+   'Nouvelles taches planifiees automatiquement', 0, '');
  { ---- Onglet 5 : Format ---- }
  PrAdd(5, 70, PK_TEXT, 0, 0, 190, 60, 'Symbole monetaire :', 4, '');
  PrAdd(5, 71, PK_CHOICE, 1, 0, 190, 250, 'Position du symbole :', 0,
@@ -5733,7 +6120,8 @@ Begin
  PrAdd(5, 75, PK_TEXT, 5, 0, 190, 100, 'Taux heures sup. / h :', 10, '');
  PrAdd(5, 76, PK_CHOICE, 6, 0, 190, 250, 'Acquisition des couts :', 0,
        'Au debut|Au prorata|A la fin');
- PrAdd(5, 77, PK_BOOL, 8, 0, 0, 0, 'Afficher les taches recapitulatives', 0, '');
+ PrAdd(5, 77, PK_BOOL, 8, 0, 0, 0, 'Afficher les taches recapitulatives', 0,
+   '');
  PrAdd(5, 78, PK_BOOL, 9, 0, 0, 0, 'Surligner le chemin critique', 0, '');
  { ---- Onglet 6 : Personnalise ---- }
  For I := 1 To 10 Do Begin
@@ -5745,7 +6133,8 @@ End;
 Procedure DoPropertiesDialog;
 Const
  TabNames: Array[1..PR_TABS] Of String[16] =
-  ('General', 'Resume', 'Statistiques', 'Planification', 'Format', 'Personnalise');
+  ('General', 'Resume', 'Statistiques', 'Planification', 'Format',
+    'Personnalise');
 Var
  X1, Y1, X2, Y2, ContY: Integer;
  Tab, Focus, FN, I, Caret, Fi: Integer;
@@ -5921,7 +6310,8 @@ Var
    Assign(FA, Project.FileName);
    {$I-} SetFAttr(FA, PrAttr); {$I+}
    If IOResult <> 0 Then
-    MessageBox('Proprietes', 'Impossible de modifier les attributs du fichier.');
+    MessageBox('Proprietes',
+      'Impossible de modifier les attributs du fichier.');
   End;
   Project.Dirty := True;
   CPMRecompute;
@@ -6001,7 +6391,9 @@ Begin
  End;
  AttrOrig := PrAttr;
  PrBuildFields;
- Tab := 1;
+ If (PrStartTab >= 1) And (PrStartTab <= PR_TABS) Then Tab := PrStartTab
+ Else Tab := 1;
+ PrStartTab := 0;
  BuildTab;
  Done := False;
  DrawDlg;
@@ -6025,7 +6417,8 @@ Begin
      #71: If Fi > 0 Then Caret := 0;
      #79: If Fi > 0 Then Caret := Length(PrBuf[Fi]);
      #83: If (Fi > 0) And (PrF[Fi].Kind In [PK_TEXT, PK_NUM, PK_DATE])
-             And (Caret < Length(PrBuf[Fi])) Then Delete(PrBuf[Fi], Caret + 1, 1);
+             And (Caret < Length(PrBuf[Fi])) Then Delete(PrBuf[Fi], Caret + 1,
+               1);
     End;
    End
    Else Begin
@@ -6146,21 +6539,28 @@ Var X1, Y1, X2, Y2: Integer;
   Begin
    L := X1 + 20;
    DlgLabel(L, Y1 + 64, 'Nom :');
-   DlgEdit (L + 80, Y1 + 60, L + 340, Y1 + 78, BufName, (Focus = 0), Caret * Ord(Focus = 0));
+   DlgEdit (L + 80, Y1 + 60, L + 340, Y1 + 78, BufName, (Focus = 0),
+     Caret * Ord(Focus = 0));
    DlgLabel(L, Y1 + 88, 'Duree :');
-   DlgEdit (L + 80, Y1 + 84, L + 180, Y1 + 102, BufDur, (Focus = 1), Caret * Ord(Focus = 1));
+   DlgEdit (L + 80, Y1 + 84, L + 180, Y1 + 102, BufDur, (Focus = 1),
+     Caret * Ord(Focus = 1));
    DlgLabel(L + 200, Y1 + 88, '% acheve :');
-   DlgEdit (L + 280, Y1 + 84, L + 340, Y1 + 102, BufPct, (Focus = 4), Caret * Ord(Focus = 4));
+   DlgEdit (L + 280, Y1 + 84, L + 340, Y1 + 102, BufPct, (Focus = 4),
+     Caret * Ord(Focus = 4));
    DlgLabel(L, Y1 + 112, 'Debut :');
-   DlgEdit (L + 80, Y1 + 108, L + 180, Y1 + 126, BufStart, (Focus = 2), Caret * Ord(Focus = 2));
+   DlgEdit (L + 80, Y1 + 108, L + 180, Y1 + 126, BufStart, (Focus = 2),
+     Caret * Ord(Focus = 2));
    DlgLabel(L + 200, Y1 + 112, 'Fin :');
-   DlgEdit (L + 280, Y1 + 108, L + 380, Y1 + 126, BufFinish, (Focus = 3), Caret * Ord(Focus = 3));
+   DlgEdit (L + 280, Y1 + 108, L + 380, Y1 + 126, BufFinish, (Focus = 3),
+     Caret * Ord(Focus = 3));
    DlgLabel(L, Y1 + 136, 'Priorite :');
-   DlgEdit (L + 80, Y1 + 132, L + 140, Y1 + 150, BufPrio, (Focus = 5), Caret * Ord(Focus = 5));
+   DlgEdit (L + 80, Y1 + 132, L + 140, Y1 + 150, BufPrio, (Focus = 5),
+     Caret * Ord(Focus = 5));
    DlgCheck(L + 200, Y1 + 134, 'Jalon',      BufMilestone, Focus = 6);
    DlgCheck(L + 280, Y1 + 134, 'Recap.',     BufSummary,   Focus = 7);
    DlgLabel(L, Y1 + 160, 'Marge totale : ' + IntToStr(T^.TotalSlack) + ' j');
-   DlgLabel(L + 200, Y1 + 160, 'Marge libre : ' + IntToStr(T^.FreeSlack) + ' j');
+   DlgLabel(L + 200, Y1 + 160, 'Marge libre : ' + IntToStr(T^.FreeSlack) +
+     ' j');
    If T^.Critical Then DlgLabel(L, Y1 + 178, 'TACHE CRITIQUE');
   End;
 
@@ -6275,9 +6675,12 @@ Var X1, Y1, X2, Y2: Integer;
    LtCode := LT_FS;
    If K3 + 1 <= Length(S) Then Begin
     If (UpCase(S[K3]) = 'F') And (UpCase(S[K3 + 1]) = 'D') Then LtCode := LT_FS
-    Else If (UpCase(S[K3]) = 'D') And (UpCase(S[K3 + 1]) = 'D') Then LtCode := LT_SS
-    Else If (UpCase(S[K3]) = 'F') And (UpCase(S[K3 + 1]) = 'F') Then LtCode := LT_FF
-    Else If (UpCase(S[K3]) = 'D') And (UpCase(S[K3 + 1]) = 'F') Then LtCode := LT_SF;
+    Else If (UpCase(S[K3]) = 'D') And (UpCase(S[K3 + 1]) = 'D')
+      Then LtCode := LT_SS
+    Else If (UpCase(S[K3]) = 'F') And (UpCase(S[K3 + 1]) = 'F')
+      Then LtCode := LT_FF
+    Else If (UpCase(S[K3]) = 'D') And (UpCase(S[K3 + 1]) = 'F')
+      Then LtCode := LT_SF;
     Inc(K3, 2);
    End;
    Lag := 0;
@@ -6332,8 +6735,10 @@ Begin
  T := Project.Tasks[CurTaskIdx];
  If T = Nil Then Exit;
  X1 := 80; Y1 := 50; X2 := 560; Y2 := 420;
- BtnOkX1 := X2 - 180; BtnOkY1 := Y2 - 38; BtnOkX2 := X2 - 110; BtnOkY2 := Y2 - 14;
- BtnCnX1 := X2 - 100; BtnCnY1 := Y2 - 38; BtnCnX2 := X2 - 30;  BtnCnY2 := Y2 - 14;
+ BtnOkX1 := X2 - 180; BtnOkY1 := Y2 - 38; BtnOkX2 := X2 - 110;
+   BtnOkY2 := Y2 - 14;
+ BtnCnX1 := X2 - 100; BtnCnY1 := Y2 - 38; BtnCnX2 := X2 - 30;
+   BtnCnY2 := Y2 - 14;
  Tabs[0] := 'General';
  Tabs[1] := 'Predecesseurs';
  Tabs[2] := 'Ressources';
@@ -6387,9 +6792,12 @@ Begin
                 Focus := 0;
                 Inc(Tab); If Tab > 3 Then Tab := 0;
                End;
-            1: If Focus > 0 Then Begin Focus := 0; Inc(Tab); If Tab > 3 Then Tab := 0; End;
-            2: If Focus > 0 Then Begin Focus := 0; Inc(Tab); If Tab > 3 Then Tab := 0; End;
-            3: If Focus > 4 Then Begin Focus := 0; Inc(Tab); If Tab > 3 Then Tab := 0; End;
+            1: If Focus > 0 Then Begin Focus := 0; Inc(Tab);
+              If Tab > 3 Then Tab := 0; End;
+            2: If Focus > 0 Then Begin Focus := 0; Inc(Tab);
+              If Tab > 3 Then Tab := 0; End;
+            3: If Focus > 4 Then Begin Focus := 0; Inc(Tab);
+              If Tab > 3 Then Tab := 0; End;
            End;
            FocusBuf;
           End;
@@ -6418,7 +6826,8 @@ Begin
     Done := True
    Else Begin
     For J := 0 To 3 Do
-     If InRect(Mouse.X, Mouse.Y, TabX[J], Y1 + 24, TabX[J] + 88, Y1 + 46) Then Begin
+     If InRect(Mouse.X, Mouse.Y, TabX[J], Y1 + 24, TabX[J] + 88, Y1 + 46) Then
+       Begin
       Tab := J; Focus := 0; FocusBuf; DrawDlg; Break;
      End;
     If (Tab = 3) And InRect(Mouse.X, Mouse.Y, X1 + 120, Y1 + 132,
@@ -6527,8 +6936,10 @@ Begin
  T := Project.Tasks[CurTaskIdx];
  If T = Nil Then Exit;
  X1 := 140; Y1 := 100; X2 := 500; Y2 := 340;
- BtnOkX1 := X2 - 180; BtnOkY1 := Y2 - 38; BtnOkX2 := X2 - 110; BtnOkY2 := Y2 - 14;
- BtnCnX1 := X2 - 100; BtnCnY1 := Y2 - 38; BtnCnX2 := X2 - 30;  BtnCnY2 := Y2 - 14;
+ BtnOkX1 := X2 - 180; BtnOkY1 := Y2 - 38; BtnOkX2 := X2 - 110;
+   BtnOkY2 := Y2 - 14;
+ BtnCnX1 := X2 - 100; BtnCnY1 := Y2 - 38; BtnCnX2 := X2 - 30;
+   BtnCnY2 := Y2 - 14;
  BufPct  := IntToStr(T^.PercentDone);
  BufActS := ShortDateStr(T^.ActualStart);
  If T^.ActualStart = 0 Then BufActS := '';
@@ -7110,9 +7521,12 @@ Begin
  EditX2 := X2 - 12; EditY2 := EditY1 + 18;
  FltX1 := X1 + 120; FltY1 := EditY2 + 16;
  FltX2 := X2 - 12; FltY2 := FltY1 + 18;
- BtnOkX1 := X2 - 180; BtnOkY1 := Y2 - 36; BtnOkX2 := X2 - 100; BtnOkY2 := Y2 - 12;
- BtnCnX1 := X2 - 90;  BtnCnY1 := Y2 - 36; BtnCnX2 := X2 - 12;  BtnCnY2 := Y2 - 12;
- BtnUpX1 := X2 - 50;  BtnUpY1 := Y1 + 26; BtnUpX2 := X2 - 12;  BtnUpY2 := Y1 + 46;
+ BtnOkX1 := X2 - 180; BtnOkY1 := Y2 - 36; BtnOkX2 := X2 - 100;
+   BtnOkY2 := Y2 - 12;
+ BtnCnX1 := X2 - 90;  BtnCnY1 := Y2 - 36; BtnCnX2 := X2 - 12;
+   BtnCnY2 := Y2 - 12;
+ BtnUpX1 := X2 - 50;  BtnUpY1 := Y1 + 26; BtnUpX2 := X2 - 12;
+   BtnUpY2 := Y1 + 46;
  Rows := (LstY2 - LstY1 - 4) Div 14;
  Buf := FName;
  Caret := Length(Buf);
@@ -7200,7 +7614,8 @@ Begin
     I := (Mouse.Y - LstY1 - 2) Div 14;
     J := ScrY + I + 1;
     If (J >= 1) And (J <= FDlgCount) Then Begin
-     If (Sel = J) And (AbsI(Mouse.X - ClkX) <= 4) And (AbsI(Mouse.Y - ClkY) <= 4)
+     If (Sel = J) And (AbsI(Mouse.X - ClkX) <= 4)
+       And (AbsI(Mouse.Y - ClkY) <= 4)
         And ((TickCount - ClkTick) < 50) Then ActivateSel
      Else Sel := J;
      ClkX := Mouse.X; ClkY := Mouse.Y; ClkTick := TickCount;
@@ -7273,7 +7688,8 @@ Begin
  Assign(F, FName);
  {$I-} Rewrite(F); {$I+}
  If IOResult <> 0 Then Exit;
- WriteLn(F, 'Id,Niveau,Nom,Duree,Debut,Fin,PercentDone,Cost,Work,Predecesseurs,Ressources,Jalon,Recapitulatif,Notes');
+ WriteLn(F, 'Id,Niveau,Nom,Duree,Debut,Fin,PercentDone,Cost,Work,' +
+   'Predecesseurs,Ressources,Jalon,Recapitulatif,Notes');
  For I := 1 To Project.TaskCount Do Begin
   T := Project.Tasks[I];
   If T = Nil Then Continue;
@@ -7452,7 +7868,8 @@ Begin
     If (N > 11) And ParseDateStr(Fields[11], D) Then Project.StatusDate := D;
    End;
    50: Begin
-    { Modele MPX : ID, MaxUnits, StdRate, OvtRate, Cost, Name, Init, Grp, Notes }
+    { Modele MPX : ID, MaxUnits, StdRate, OvtRate, Cost, Name, Init, Grp,
+      Notes }
     If Project.ResCount >= MAX_RESOURCES Then Continue;
     R := NewResource;
     If R = Nil Then Continue;
@@ -7579,13 +7996,15 @@ Begin
  WriteLn(F, '  <HyperlinkBase>', XmlEsc(Project.HyperBase), '</HyperlinkBase>');
  WriteLn(F, '  <LastAuthor>', XmlEsc(Project.LastAuthor), '</LastAuthor>');
  WriteLn(F, '  <Revision>', Project.Revision, '</Revision>');
- WriteLn(F, '  <CreationDate>', XmlDateTime(Project.CreatedDt), '</CreationDate>');
+ WriteLn(F, '  <CreationDate>', XmlDateTime(Project.CreatedDt),
+   '</CreationDate>');
  WriteLn(F, '  <EditMinutes>', TotalEditMin, '</EditMinutes>');
  WriteLn(F, '  <Language>', Project.Language, '</Language>');
  WriteLn(F, '  <Manager>', XmlEsc(Project.Manager), '</Manager>');
  WriteLn(F, '  <Company>', XmlEsc(Project.Company), '</Company>');
  WriteLn(F, '  <Comments>', XmlEsc(Project.Comments), '</Comments>');
- WriteLn(F, '  <ScheduleFromStart>', 1 - Project.ScheduleFrom, '</ScheduleFromStart>');
+ WriteLn(F, '  <ScheduleFromStart>', 1 - Project.ScheduleFrom,
+   '</ScheduleFromStart>');
  WriteLn(F, '  <StartDate>', XmlDateTime(Project.StartDate), '</StartDate>');
  WriteLn(F, '  <FinishDate>', XmlDateTime(Project.FinishDate), '</FinishDate>');
  WriteLn(F, '  <StatusDate>', XmlDateTime(Project.StatusDate), '</StatusDate>');
@@ -7593,7 +8012,8 @@ Begin
  WriteLn(F, '  <DefaultStartTime>', Project.DefStart, ':00</DefaultStartTime>');
  WriteLn(F, '  <DefaultFinishTime>', Project.DefEnd, ':00</DefaultFinishTime>');
  WriteLn(F, '  <MinutesPerDay>', Project.HoursPerDay * 60, '</MinutesPerDay>');
- WriteLn(F, '  <MinutesPerWeek>', Project.HoursPerWeek * 60, '</MinutesPerWeek>');
+ WriteLn(F, '  <MinutesPerWeek>', Project.HoursPerWeek * 60,
+   '</MinutesPerWeek>');
  WriteLn(F, '  <DaysPerMonth>', Project.DaysPerMonth, '</DaysPerMonth>');
  WriteLn(F, '  <DaysPerWeek>', Project.DaysPerWeek, '</DaysPerWeek>');
  Case Project.DefTaskType Of
@@ -7601,25 +8021,34 @@ Begin
   1: WriteLn(F, '  <DefaultTaskType>0</DefaultTaskType>');
  Else WriteLn(F, '  <DefaultTaskType>2</DefaultTaskType>');
  End;
- WriteLn(F, '  <DefaultFixedCostAccrual>', Project.Accrue + 1, '</DefaultFixedCostAccrual>');
- WriteLn(F, '  <DefaultStandardRate>', Money2Str(Project.DefStdRate), '</DefaultStandardRate>');
- WriteLn(F, '  <DefaultOvertimeRate>', Money2Str(Project.DefOvtRate), '</DefaultOvertimeRate>');
+ WriteLn(F, '  <DefaultFixedCostAccrual>', Project.Accrue + 1,
+   '</DefaultFixedCostAccrual>');
+ WriteLn(F, '  <DefaultStandardRate>', Money2Str(Project.DefStdRate),
+   '</DefaultStandardRate>');
+ WriteLn(F, '  <DefaultOvertimeRate>', Money2Str(Project.DefOvtRate),
+   '</DefaultOvertimeRate>');
  WriteLn(F, '  <CurrencySymbol>', XmlEsc(Project.CurrSym), '</CurrencySymbol>');
- WriteLn(F, '  <CurrencySymbolPosition>', Project.CurrPos, '</CurrencySymbolPosition>');
+ WriteLn(F, '  <CurrencySymbolPosition>', Project.CurrPos,
+   '</CurrencySymbolPosition>');
  WriteLn(F, '  <CurrencyDigits>', Project.CurrDigits, '</CurrencyDigits>');
- WriteLn(F, '  <CriticalSlackLimit>', Project.CritSlack, '</CriticalSlackLimit>');
+ WriteLn(F, '  <CriticalSlackLimit>', Project.CritSlack,
+   '</CriticalSlackLimit>');
  WriteLn(F, '  <WeekStartDay>', Project.WeekStart, '</WeekStartDay>');
  WriteLn(F, '  <FYStartMonth>', Project.FYMonth, '</FYStartMonth>');
  WriteLn(F, '  <DateFormat>', Project.DateFmt, '</DateFormat>');
  WriteLn(F, '  <AutoCalculate>', Ord(Project.AutoCalc), '</AutoCalculate>');
  WriteLn(F, '  <NewTasksAreAuto>', Ord(Project.NewAuto), '</NewTasksAreAuto>');
- WriteLn(F, '  <ShowSummaryTasks>', Ord(Project.ShowSummary), '</ShowSummaryTasks>');
- WriteLn(F, '  <ShowCriticalPath>', Ord(Project.ShowCritical), '</ShowCriticalPath>');
+ WriteLn(F, '  <ShowSummaryTasks>', Ord(Project.ShowSummary),
+   '</ShowSummaryTasks>');
+ WriteLn(F, '  <ShowCriticalPath>', Ord(Project.ShowCritical),
+   '</ShowCriticalPath>');
  For CPI := 1 To 10 Do
-  If (Project.Cust[CPI].Name <> '') Or (Project.Cust[CPI].Value <> '') Then Begin
+  If (Project.Cust[CPI].Name <> '') Or (Project.Cust[CPI].Value <> '') Then
+    Begin
    WriteLn(F, '  <CustomProperty>');
    WriteLn(F, '    <PropName>', XmlEsc(Project.Cust[CPI].Name), '</PropName>');
-   WriteLn(F, '    <PropValue>', XmlEsc(Project.Cust[CPI].Value), '</PropValue>');
+   WriteLn(F, '    <PropValue>', XmlEsc(Project.Cust[CPI].Value),
+     '</PropValue>');
    WriteLn(F, '  </CustomProperty>');
   End;
  { ----- Calendriers ----- }
@@ -7665,7 +8094,8 @@ Begin
   WriteLn(F, '      <Type>0</Type>');
   WriteLn(F, '      <IsNull>0</IsNull>');
   WriteLn(F, '      <Active>1</Active>');
-  WriteLn(F, '      <CreateDate>', XmlDateTime(Project.StartDate), '</CreateDate>');
+  WriteLn(F, '      <CreateDate>', XmlDateTime(Project.StartDate),
+    '</CreateDate>');
   WriteLn(F, '      <WBS>', XmlEsc(T^.WBS), '</WBS>');
   WriteLn(F, '      <OutlineLevel>', T^.OutlineLv + 1, '</OutlineLevel>');
   WriteLn(F, '      <Priority>', T^.Priority, '</Priority>');
@@ -7677,7 +8107,8 @@ Begin
   WriteLn(F, '      <Cost>', XmlMoney(T^.Cost), '</Cost>');
   WriteLn(F, '      <FixedCost>0</FixedCost>');
   WriteLn(F, '      <PercentComplete>', T^.PercentDone, '</PercentComplete>');
-  WriteLn(F, '      <PercentWorkComplete>', T^.PercentWork, '</PercentWorkComplete>');
+  WriteLn(F, '      <PercentWorkComplete>', T^.PercentWork,
+    '</PercentWorkComplete>');
   WriteLn(F, '      <Milestone>', Ord(T^.IsMilestone), '</Milestone>');
   WriteLn(F, '      <Summary>',   Ord(T^.IsSummary),   '</Summary>');
   WriteLn(F, '      <Critical>',  Ord(T^.Critical),    '</Critical>');
@@ -7692,7 +8123,8 @@ Begin
            XmlDateTime(T^.BaselineFinish), '</BaselineFinish>');
    WriteLn(F, '      <BaselineDuration>',
            XmlDuration(T^.BaselineDur), '</BaselineDuration>');
-   WriteLn(F, '      <BaselineCost>', XmlMoney(T^.BaselineCost), '</BaselineCost>');
+   WriteLn(F, '      <BaselineCost>', XmlMoney(T^.BaselineCost),
+     '</BaselineCost>');
   End;
   If T^.ActualStart > 0 Then
    WriteLn(F, '      <ActualStart>',
@@ -7706,7 +8138,8 @@ Begin
    WriteLn(F, '      <Notes>', XmlEsc(T^.Notes), '</Notes>');
   For J := 1 To T^.PredCount Do Begin
    WriteLn(F, '      <PredecessorLink>');
-   WriteLn(F, '        <PredecessorUID>', T^.Pred[J].TaskId, '</PredecessorUID>');
+   WriteLn(F, '        <PredecessorUID>', T^.Pred[J].TaskId,
+     '</PredecessorUID>');
    WriteLn(F, '        <Type>', T^.Pred[J].LinkType, '</Type>');
    WriteLn(F, '        <CrossProject>0</CrossProject>');
    WriteLn(F, '        <LinkLag>', T^.Pred[J].Lag, '</LinkLag>');
@@ -7886,16 +8319,23 @@ Var F: Text; Buf, Tag, Txt, Path: String;
     If Tag = 'CreationDate' Then Project.CreatedDt := ParseXmlDate(Trimmed);
     If Tag = 'EditMinutes' Then Project.EditMin := StrToIntDef(Trimmed, 0);
     If Tag = 'Language'   Then Project.Language := StrToIntDef(Trimmed, 0);
-    If Tag = 'ScheduleFromStart' Then Project.ScheduleFrom := 1 - StrToIntDef(Trimmed, 1);
+    If Tag = 'ScheduleFromStart'
+      Then Project.ScheduleFrom := 1 - StrToIntDef(Trimmed, 1);
     If Tag = 'CalendarUID' Then Begin
-     If (StrToIntDef(Trimmed, 1) >= 1) And (StrToIntDef(Trimmed, 1) <= Project.CalCount) Then
+     If (StrToIntDef(Trimmed, 1) >= 1) And (StrToIntDef(Trimmed,
+       1) <= Project.CalCount) Then
       Project.DefCalendar := StrToIntDef(Trimmed, 1);
     End;
-    If (Tag = 'DefaultStartTime') And (Length(Trimmed) >= 5) Then Project.DefStart := Copy(Trimmed, 1, 5);
-    If (Tag = 'DefaultFinishTime') And (Length(Trimmed) >= 5) Then Project.DefEnd := Copy(Trimmed, 1, 5);
-    If Tag = 'MinutesPerDay' Then Project.HoursPerDay := StrToIntDef(Trimmed, 480) Div 60;
-    If Tag = 'MinutesPerWeek' Then Project.HoursPerWeek := StrToIntDef(Trimmed, 2400) Div 60;
-    If Tag = 'DaysPerMonth' Then Project.DaysPerMonth := StrToIntDef(Trimmed, 20);
+    If (Tag = 'DefaultStartTime') And (Length(Trimmed) >= 5)
+      Then Project.DefStart := Copy(Trimmed, 1, 5);
+    If (Tag = 'DefaultFinishTime') And (Length(Trimmed) >= 5)
+      Then Project.DefEnd := Copy(Trimmed, 1, 5);
+    If Tag = 'MinutesPerDay' Then Project.HoursPerDay := StrToIntDef(Trimmed,
+      480) Div 60;
+    If Tag = 'MinutesPerWeek' Then Project.HoursPerWeek := StrToIntDef(Trimmed,
+      2400) Div 60;
+    If Tag = 'DaysPerMonth' Then Project.DaysPerMonth := StrToIntDef(Trimmed,
+      20);
     If Tag = 'DaysPerWeek' Then Project.DaysPerWeek := StrToIntDef(Trimmed, 5);
     If Tag = 'DefaultTaskType' Then Begin
      Case StrToIntDef(Trimmed, 1) Of
@@ -7904,13 +8344,19 @@ Var F: Text; Buf, Tag, Txt, Path: String;
      Else Project.DefTaskType := 2;
      End;
     End;
-    If Tag = 'DefaultFixedCostAccrual' Then Project.Accrue := StrToIntDef(Trimmed, 2) - 1;
-    If Tag = 'DefaultStandardRate' Then Project.DefStdRate := ParseMoney(Trimmed);
-    If Tag = 'DefaultOvertimeRate' Then Project.DefOvtRate := ParseMoney(Trimmed);
+    If Tag = 'DefaultFixedCostAccrual'
+      Then Project.Accrue := StrToIntDef(Trimmed, 2) - 1;
+    If Tag = 'DefaultStandardRate'
+      Then Project.DefStdRate := ParseMoney(Trimmed);
+    If Tag = 'DefaultOvertimeRate'
+      Then Project.DefOvtRate := ParseMoney(Trimmed);
     If Tag = 'CurrencySymbol' Then Project.CurrSym := Copy(Trimmed, 1, 4);
-    If Tag = 'CurrencySymbolPosition' Then Project.CurrPos := StrToIntDef(Trimmed, 0);
-    If Tag = 'CurrencyDigits' Then Project.CurrDigits := StrToIntDef(Trimmed, 2);
-    If Tag = 'CriticalSlackLimit' Then Project.CritSlack := StrToIntDef(Trimmed, 0);
+    If Tag = 'CurrencySymbolPosition'
+      Then Project.CurrPos := StrToIntDef(Trimmed, 0);
+    If Tag = 'CurrencyDigits' Then Project.CurrDigits := StrToIntDef(Trimmed,
+      2);
+    If Tag = 'CriticalSlackLimit' Then Project.CritSlack := StrToIntDef(Trimmed,
+      0);
     If Tag = 'WeekStartDay' Then Project.WeekStart := StrToIntDef(Trimmed, 0);
     If Tag = 'FYStartMonth' Then Project.FYMonth := StrToIntDef(Trimmed, 1);
     If Tag = 'DateFormat' Then Project.DateFmt := StrToIntDef(Trimmed, 0);
@@ -7947,18 +8393,22 @@ Var F: Text; Buf, Tag, Txt, Path: String;
     If Tag = 'Work' Then T^.Work := ParseHours(Trimmed);
     If Tag = 'Cost' Then T^.Cost := ParseMoney(Trimmed);
     If Tag = 'PercentComplete' Then Begin Val(Trimmed, V, E);
-                                          If E = 0 Then T^.PercentDone := Byte(V); End;
+                                          If E = 0 Then T^.PercentDone :=
+                                            Byte(V); End;
     If Tag = 'PercentWorkComplete' Then Begin Val(Trimmed, V, E);
-                                              If E = 0 Then T^.PercentWork := Byte(V); End;
+                                              If E = 0 Then T^.PercentWork :=
+                                                Byte(V); End;
     If Tag = 'Milestone' Then T^.IsMilestone := Trimmed = '1';
     If Tag = 'Summary'   Then T^.IsSummary   := Trimmed = '1';
     If Tag = 'Critical'  Then T^.Critical    := Trimmed = '1';
     If Tag = 'ConstraintType' Then Begin Val(Trimmed, V, E);
-                                         If E = 0 Then T^.ConstraintTyp := Byte(V); End;
+                                         If E = 0 Then T^.ConstraintTyp :=
+                                           Byte(V); End;
     If Tag = 'ConstraintDate' Then T^.ConstraintDt := ParseXmlDate(Trimmed);
     If Tag = 'BaselineStart'  Then T^.BaselineStart  := ParseXmlDate(Trimmed);
     If Tag = 'BaselineFinish' Then T^.BaselineFinish := ParseXmlDate(Trimmed);
-    If Tag = 'BaselineDuration' Then T^.BaselineDur := ParseTenthsFromDuration(Trimmed);
+    If Tag = 'BaselineDuration'
+      Then T^.BaselineDur := ParseTenthsFromDuration(Trimmed);
     If Tag = 'ActualStart'    Then T^.ActualStart    := ParseXmlDate(Trimmed);
     If Tag = 'ActualFinish'   Then T^.ActualFinish   := ParseXmlDate(Trimmed);
     If Tag = 'Notes' Then T^.Notes := Copy(Trimmed, 1, 120);
@@ -8554,6 +9004,7 @@ Begin
  If Ok Then Begin
   CosClear;
   CosLoad(FName);
+  UndoReset;
  End;
  LoadProjectByExt := Ok;
 End;
@@ -8576,6 +9027,7 @@ End;
 Procedure ActionSaveAs;
 Var FName: String; Filt: Integer;
 Begin
+ UndoSkip := True;
  FName := Project.FileName;
  Filt := 6; { CSV par defaut puisque seul format Phase 7 }
  If Not DoFileDialog(True, FName, Filt) Then Exit;
@@ -8593,6 +9045,7 @@ End;
 
 Procedure ActionSave;
 Begin
+ UndoSkip := True;
  If Project.FileName = '' Then ActionSaveAs
  Else If Not SaveProjectByExt(Project.FileName) Then ActionSaveAs
  Else Begin
@@ -8611,6 +9064,55 @@ End;
 { ====================================================================== }
 
 Procedure DoAction(A: Integer); Forward;
+
+Procedure UndoPasteState;
+Begin
+ CPMRecompute;
+ If CurTaskIdx > Project.TaskCount Then CurTaskIdx := Project.TaskCount;
+ If CurTaskIdx < 1 Then CurTaskIdx := 1;
+ NeedFullRedraw := True;
+End;
+
+Procedure ActionUndo;
+Var Cur: PSnap;
+Begin
+ UndoSkip := True;
+ If UndoN < 1 Then Begin
+  StatusMsg := Tr('Rien a annuler|Nothing to undo|Nichts rueckgaengig ' +
+                  'zu machen');
+  NeedStatRedraw := True; Exit;
+ End;
+ If RedoN >= UNDO_MAX Then Begin
+  SnapFree(RedoStk[1]);
+  Move(RedoStk[2], RedoStk[1], (UNDO_MAX - 1) * SizeOf(PSnap));
+  Dec(RedoN);
+ End;
+ Cur := SnapTake;
+ Inc(RedoN); RedoStk[RedoN] := Cur;
+ SnapRestore(UndoStk[UndoN], False);
+ UndoStk[UndoN] := Nil; Dec(UndoN);
+ UndoPasteState;
+ StatusMsg := Tr('Annule|Undone|Rueckgaengig gemacht');
+ NeedStatRedraw := True;
+End;
+
+Procedure ActionRedo;
+Var Cur: PSnap;
+Begin
+ UndoSkip := True;
+ If RedoN < 1 Then Begin
+  StatusMsg := Tr('Rien a retablir|Nothing to redo|Nichts wiederherzustellen');
+  NeedStatRedraw := True; Exit;
+ End;
+ If UndoN >= UNDO_MAX Then UndoDropOldest;
+ Cur := SnapTake;
+ Inc(UndoN); UndoStk[UndoN] := Cur;
+ SnapRestore(RedoStk[RedoN], False);
+ RedoStk[RedoN] := Nil; Dec(RedoN);
+ UndoPasteState;
+ StatusMsg := Tr('Retabli|Redone|Wiederhergestellt');
+ NeedStatRedraw := True;
+End;
 
 Procedure ActionNew;
 Begin
@@ -8647,7 +9149,8 @@ Procedure RptAdd(Const S: String);
 Begin
  If RptLineCount >= RPT_BUFLINES Then Exit;
  Inc(RptLineCount);
- If Length(S) > RPT_LINEMAX Then RptLines[RptLineCount] := Copy(S, 1, RPT_LINEMAX)
+ If Length(S) > RPT_LINEMAX Then RptLines[RptLineCount] := Copy(S, 1,
+   RPT_LINEMAX)
  Else RptLines[RptLineCount] := S;
 End;
 
@@ -8922,7 +9425,8 @@ End;
 
 Procedure DrawReportPreview;
 Var X1, Y1, X2, Y2, I, Yy, Vis: Integer;
-    BtnPrnX1, BtnPrnX2, BtnExpX1, BtnExpX2, BtnClX1, BtnClX2, BtnY1, BtnY2: Integer;
+    BtnPrnX1, BtnPrnX2, BtnExpX1, BtnExpX2, BtnClX1, BtnClX2, BtnY1,
+      BtnY2: Integer;
 Begin
  HideMouse;
  X1 := 20; Y1 := 30; X2 := 619; Y2 := 449;
@@ -8994,7 +9498,8 @@ Begin
           End;
      #81: Begin
            RptScroll := RptScroll + Vis;
-           If RptScroll > RptLineCount - Vis Then RptScroll := RptLineCount - Vis;
+           If RptScroll > RptLineCount - Vis
+             Then RptScroll := RptLineCount - Vis;
            If RptScroll < 0 Then RptScroll := 0;
           End;
      #71: RptScroll := 0;
@@ -9173,8 +9678,10 @@ Var
  Begin
   SX := S(SX); SY := S(SY);
   SW := Length(Txt) * 8 + 6;
-  FillBox(BX + SX + 4, BY + SY + 10, BX + SX + 5, BY + SY + 12 + S(4), CLR_BROWN);
-  FillBox(BX + SX + SW - 6, BY + SY + 10, BX + SX + SW - 5, BY + SY + 12 + S(4), CLR_BROWN);
+  FillBox(BX + SX + 4, BY + SY + 10, BX + SX + 5, BY + SY + 12 + S(4),
+    CLR_BROWN);
+  FillBox(BX + SX + SW - 6, BY + SY + 10, BX + SX + SW - 5, BY + SY + 12 + S(4),
+    CLR_BROWN);
   FillBox(BX + SX, BY + SY, BX + SX + SW, BY + SY + 10, CLR_WHITE);
   SetColor(CLR_BLACK);
   Rectangle(BX + SX, BY + SY, BX + SX + SW, BY + SY + 10);
@@ -9196,7 +9703,8 @@ Begin
  For I := 0 To S(11) Do Circle(BX + S(335), BY + S(16), I);
  For I := 0 To 11 Do Begin
   X := Round(Cos(I * Pi / 6) * S(20)); Y := Round(Sin(I * Pi / 6) * S(20));
-  Line(BX + S(335) + X Div 2, BY + S(16) + Y Div 2, BX + S(335) + X, BY + S(16) + Y);
+  Line(BX + S(335) + X Div 2, BY + S(16) + Y Div 2, BX + S(335) + X, BY + S(16)
+    + Y);
  End;
  { montagnes lointaines, sommet principal, colline }
  Tri(70, 30, -40, 190, 78, CLR_DGRAY);
@@ -9219,7 +9727,8 @@ Begin
    Y := PY + (RY - PY) * J Div Steps;
    HalfW := W0 + (W1 - W0) * J Div Steps;
    If HalfW < 1 Then HalfW := 1;
-   FillBox(BX + X - HalfW, BY + Y - 1, BX + X + HalfW, BY + Y + S(1), CLR_DGRAY);
+   FillBox(BX + X - HalfW, BY + Y - 1, BX + X + HalfW, BY + Y + S(1),
+     CLR_DGRAY);
    Inc(N);
    If (N Mod 10) < 5 Then
     FillBox(BX + X, BY + Y, BX + X + S(1) - 1, BY + Y + S(1) - 1, CLR_YELLOW);
@@ -9259,14 +9768,19 @@ Begin
  OutTextXY(X1 + 16, Y1 + 146, 'Office-0 v1.00 - 2026');
  OutTextXY(X1 + 16, Y1 + 162, '(c) Sylvain Maltais - www.gladir.com');
  OutTextXY(X1 + 16, Y1 + 184, 'Fonctionnalites :');
- OutTextXY(X1 + 32, Y1 + 200, '- Vues Gantt, Reseau (PERT), Ressources, Utilisation, Calendrier');
- OutTextXY(X1 + 32, Y1 + 214, '- Algorithme du chemin critique (CPM) avec slacks');
- OutTextXY(X1 + 32, Y1 + 228, '- Lignes de reference + suivi (% acheve, cout reel)');
+ OutTextXY(X1 + 32, Y1 + 200,
+   '- Vues Gantt, Reseau (PERT), Ressources, Utilisation, Calendrier');
+ OutTextXY(X1 + 32, Y1 + 214,
+   '- Algorithme du chemin critique (CPM) avec slacks');
+ OutTextXY(X1 + 32, Y1 + 228,
+   '- Lignes de reference + suivi (% acheve, cout reel)');
  OutTextXY(X1 + 32, Y1 + 242, '- Nivellement des ressources');
- OutTextXY(X1 + 32, Y1 + 256, '- Formats : MPX, XML Project 2003, CSV, MPP/MPT/MPD/PPM (CFBF)');
+ OutTextXY(X1 + 32, Y1 + 256,
+   '- Formats : MPX, XML Project 2003, CSV, MPP/MPT/MPD/PPM (CFBF)');
  OutTextXY(X1 + 32, Y1 + 270, '- Insertion images BMP, PCX, GIF');
  OutTextXY(X1 + 32, Y1 + 284, '- Rapports et impression');
- OutTextXY(X1 + 16, Y1 + 306, 'Raccourcis : F1 Aide  Ctrl+S Sauver  Ctrl+O Ouvrir  Ctrl+P Imprimer');
+ OutTextXY(X1 + 16, Y1 + 306,
+   'Raccourcis : F1 Aide  Ctrl+S Sauver  Ctrl+O Ouvrir  Ctrl+P Imprimer');
  DrawRaised(X1 + 250, Y2 - 32, X1 + 310, Y2 - 12, CLR_LGRAY,
             CLR_WIN_HI, CLR_WIN_LO);
  SetColor(CLR_BLACK);
@@ -9452,7 +9966,8 @@ Var
  Filt: Integer;
  P: PPicture;
 Begin
- FName := ''; Filt := 7;     { Tous les fichiers - user types *.BMP/*.PCX/*.GIF }
+ FName := ''; Filt := 7;
+   { Tous les fichiers - user types *.BMP/*.PCX/*.GIF }
  If Not DoFileDialog(False, FName, Filt) Then Exit;
  P := NewPicture;
  If P = Nil Then Begin
@@ -9658,8 +10173,10 @@ End;
 {          BOITE DE SAISIE SIMPLE                                        }
 { ====================================================================== }
 
-Function InputDlg(Const Title, Prompt: String; Var S: String; MaxLen: Integer): Boolean;
-Var X1, Y1, X2, Y2, Caret: Integer; Buf: String; K, K2: Char; Done, Res: Boolean;
+Function InputDlg(Const Title, Prompt: String; Var S: String;
+  MaxLen: Integer): Boolean;
+Var X1, Y1, X2, Y2, Caret: Integer; Buf: String; K, K2: Char;
+  Done, Res: Boolean;
 
  Procedure Paint;
  Begin
@@ -9714,7 +10231,8 @@ Begin
   If LeftPressed Then Begin
    If InRect(Mouse.X, Mouse.Y, X2 - 180, Y2 - 34, X2 - 110, Y2 - 10) Then Begin
     Res := True; Done := True;
-   End Else If InRect(Mouse.X, Mouse.Y, X2 - 100, Y2 - 34, X2 - 30, Y2 - 10) Then
+   End Else If InRect(Mouse.X, Mouse.Y, X2 - 100, Y2 - 34, X2 - 30, Y2 - 10)
+     Then
     Done := True;
   End;
   Inc(TickCount);
@@ -9800,7 +10318,8 @@ Begin
  End;
  If Pos < 1 Then Pos := 1;
  If Pos > Project.TaskCount + 1 Then Pos := Project.TaskCount + 1;
- For I := Project.TaskCount DownTo Pos Do Project.Tasks[I + 1] := Project.Tasks[I];
+ For I := Project.TaskCount DownTo Pos Do Project.Tasks[I +
+   1] := Project.Tasks[I];
  Inc(Project.TaskCount);
  Project.Tasks[Pos] := T;
  CosTaskInserted(Pos);
@@ -9820,7 +10339,8 @@ Var I, J, K: Integer; U: PTask;
 Begin
  If (Idx < 1) Or (Idx > Project.TaskCount) Then Exit;
  If Project.Tasks[Idx] <> Nil Then FreeMem(Project.Tasks[Idx], SizeOf(TTask));
- For I := Idx To Project.TaskCount - 1 Do Project.Tasks[I] := Project.Tasks[I + 1];
+ For I := Idx To Project.TaskCount - 1 Do Project.Tasks[I] := Project.Tasks[I +
+   1];
  Project.Tasks[Project.TaskCount] := Nil;
  Dec(Project.TaskCount);
  CosTaskRemoved(Idx);
@@ -9913,7 +10433,8 @@ End;
 
 { Construit une tache a partir d'une ligne de texte (format interne ou libre) }
 Function TaskFromLine(Const L: String): PTask;
-Var F: Array[0..15] Of String; N, I, Lv: Integer; T: PTask; D: TDate; V: LongInt;
+Var F: Array[0..15] Of String; N, I, Lv: Integer; T: PTask; D: TDate;
+  V: LongInt;
     Mine: Boolean; Nm: String;
 Begin
  TaskFromLine := Nil;
@@ -9921,7 +10442,8 @@ Begin
  For I := 0 To 15 Do F[I] := '';
  N := SplitTabs(L, F);
  T := NewTask;
- Mine := (N >= 12) And (StrToIntDef(F[0], 0) >= 1) And (StrToIntDef(F[0], 0) <= 9);
+ Mine := (N >= 12) And (StrToIntDef(F[0], 0) >= 1) And (StrToIntDef(F[0],
+   0) <= 9);
  T^.Start := Project.StartDate;
  If Mine Then Begin
   T^.OutlineLv := StrToIntDef(F[0], 1);
@@ -9952,7 +10474,8 @@ Begin
   If (N >= 3) And ParseDateStr(F[2], D) Then T^.Start := D;
  End;
  If T^.Name = '' Then T^.Name := 'Nouvelle tache';
- If T^.Duration = 0 Then Begin T^.IsMilestone := True; T^.Finish := T^.Start; End
+ If T^.Duration = 0 Then Begin T^.IsMilestone := True; T^.Finish := T^.Start;
+   End
  Else If (T^.Finish < T^.Start) Or (Not Mine) Then Begin
   T^.Finish := T^.Start + (T^.Duration Div 10) - 1;
   If T^.Finish < T^.Start Then T^.Finish := T^.Start;
@@ -9999,7 +10522,8 @@ Begin
   StatusMsg := 'Le presse-papier ne contient pas de texte';
   NeedStatRedraw := True; Exit;
  End;
- If (CurTaskIdx < 0) Or (CurTaskIdx > Project.TaskCount) Then CurTaskIdx := Project.TaskCount;
+ If (CurTaskIdx < 0) Or (CurTaskIdx > Project.TaskCount)
+   Then CurTaskIdx := Project.TaskCount;
  Pos := CurTaskIdx;
  If (Pos >= 1) And (Pos <= Project.TaskCount) And (Project.Tasks[Pos] <> Nil)
     And Project.Tasks[Pos]^.IsSummary Then Pos := BranchEnd(Pos);
@@ -10073,7 +10597,8 @@ Begin
  End;
  If Cols[CurColIdx].Field = FLD_DUR Then Begin
   I := 1;
-  While (I <= Length(S)) And ((S[I] In ['0'..'9']) Or (S[I] = ',') Or (S[I] = '.')) Do Inc(I);
+  While (I <= Length(S)) And ((S[I] In ['0'..'9']) Or (S[I] = ',')
+    Or (S[I] = '.')) Do Inc(I);
   S := Copy(S, 1, I - 1);
  End;
  BeginEdit(CurTaskIdx, CurColIdx);
@@ -10201,7 +10726,8 @@ Begin
   If S <> '' Then S := S + ';';
   S := S + IntToStr(T^.Pred[I].TaskId);
  End;
- If Not InputDlg('Predecesseurs', 'Numeros de taches (ex : 2;5), vide = aucun :', S, 40) Then Exit;
+ If Not InputDlg('Predecesseurs',
+   'Numeros de taches (ex : 2;5), vide = aucun :', S, 40) Then Exit;
  T^.PredCount := 0;
  Cnt := 0;
  Part := '';
@@ -10210,7 +10736,8 @@ Begin
   If (S[I] = ';') Or (S[I] = ',') Or (S[I] = ' ') Then Begin
    If Part <> '' Then Begin
     Id := StrToIntDef(Part, 0);
-    If (Id >= 1) And (Id <= Project.TaskCount) And (Id <> CurTaskIdx) And (Cnt < MAX_PRED) Then Begin
+    If (Id >= 1) And (Id <= Project.TaskCount) And (Id <> CurTaskIdx)
+      And (Cnt < MAX_PRED) Then Begin
      SetPredecessor(CurTaskIdx, Id, LT_FS, 0);
      Inc(Cnt);
     End;
@@ -10271,7 +10798,8 @@ Function ColIndexOfField(F: Byte): Integer;
 Var I: Integer;
 Begin
  ColIndexOfField := 0;
- For I := 1 To ColCount Do If Cols[I].Field = F Then Begin ColIndexOfField := I; Exit; End;
+ For I := 1 To ColCount Do If Cols[I].Field = F Then Begin ColIndexOfField := I;
+   Exit; End;
 End;
 
 Procedure FieldDefaults(F: Byte; Var Title: String; Var W: Integer);
@@ -10362,7 +10890,8 @@ Var S: String; V: LongInt;
 Begin
  If (CurColIdx < 1) Or (CurColIdx > ColCount) Then Exit;
  S := IntToStr(Cols[CurColIdx].Width);
- If InputDlg('Largeur de colonne', 'Largeur en pixels (16 a 400) :', S, 3) Then Begin
+ If InputDlg('Largeur de colonne', 'Largeur en pixels (16 a 400) :', S, 3) Then
+   Begin
   V := StrToIntDef(S, Cols[CurColIdx].Width);
   If V < 16 Then V := 16; If V > 400 Then V := 400;
   Cols[CurColIdx].Width := V;
@@ -12447,7 +12976,8 @@ Var Vis: Integer;
 Begin
  Vis := (WorkY2 - WorkY1 - RV_ROW_H) Div RV_ROW_H;
  If ResViewSelRow - 1 < ResViewScrollY Then ResViewScrollY := ResViewSelRow - 1;
- If ResViewSelRow - 1 >= ResViewScrollY + Vis Then ResViewScrollY := ResViewSelRow - Vis;
+ If ResViewSelRow - 1 >= ResViewScrollY + Vis
+   Then ResViewScrollY := ResViewSelRow - Vis;
  If ResViewScrollY < 0 Then ResViewScrollY := 0;
 End;
 
@@ -12508,7 +13038,8 @@ Begin
  R^.Name := Copy(TrimStr(F[0]), 1, 40);
  If R^.Name = '' Then R^.Name := 'Nouvelle ressource';
  If N >= 2 Then R^.Initials := Copy(F[1], 1, 8);
- If R^.Initials = '' Then R^.Initials := Copy(UpCase(R^.Name[1]) + Copy(R^.Name, 2, 1), 1, 2);
+ If R^.Initials = '' Then R^.Initials := Copy(UpCase(R^.Name[1]) + Copy(R^.Name,
+   2, 1), 1, 2);
  If N >= 3 Then R^.Grp := Copy(F[2], 1, 20);
  If N >= 4 Then Begin
   V := StrToIntDef(F[3], 100);
@@ -12678,7 +13209,8 @@ Begin
   CtxAddEx(M, '', '', 0, True, False, True, 0);
 End;
 
-Procedure CtxSubMenu(M: Integer; Const Cap: String; SubM: Integer; Dis: Boolean);
+Procedure CtxSubMenu(M: Integer; Const Cap: String; SubM: Integer;
+  Dis: Boolean);
 Begin CtxAddEx(M, Cap, '', 0, Dis, False, False, SubM); End;
 
 Function CtxPlain(Const S: String): String;
@@ -12746,7 +13278,8 @@ Begin
    Y := Y + CTX_SEP_H;
   End Else Begin
    Ih := CTX_ITEM_H;
-   If (I = P.Sel) And (Not Cur.Dis) Then Begin Bg := CLR_MENU_SEL_BG; Fg := CLR_MENU_SEL_FG; End
+   If (I = P.Sel) And (Not Cur.Dis) Then Begin Bg := CLR_MENU_SEL_BG;
+     Fg := CLR_MENU_SEL_FG; End
    Else Begin
     Bg := CLR_MENU_BG;
     If Cur.Dis Then Fg := CLR_DGRAY Else Fg := CLR_MENU_FG;
@@ -12817,7 +13350,8 @@ Var
   Yy := CtxItemTop(P[FromLv], ItemIdx) - 3;
   CtxMeasure(P[FromLv + 1], Sm, P[FromLv].X2 - 3, Yy);
   If P[FromLv + 1].X2 > SCREEN_W - 7 Then Begin
-   CtxMeasure(P[FromLv + 1], Sm, P[FromLv].X1 - (P[FromLv + 1].X2 - P[FromLv + 1].X1) + 3, Yy);
+   CtxMeasure(P[FromLv + 1], Sm, P[FromLv].X1 - (P[FromLv + 1].X2 - P[FromLv +
+     1].X1) + 3, Yy);
   End;
   Lv := FromLv + 1;
   P[Lv].Sel := 0;
@@ -12842,7 +13376,8 @@ Var
    J := J + Dir;
    If J < 1 Then J := N;
    If J > N Then J := 1;
-   If (Not CtxM[P[Lvl].Mi].It[J].Sep) And (Not CtxM[P[Lvl].Mi].It[J].Dis) Then Begin
+   If (Not CtxM[P[Lvl].Mi].It[J].Sep) And (Not CtxM[P[Lvl].Mi].It[J].Dis) Then
+     Begin
     FirstEnabled := J; Exit;
    End;
   End;
@@ -12881,7 +13416,8 @@ Var
   If P[Lvl].Sel <> Idx Then Begin
    P[Lvl].Sel := Idx;
    If CtxM[P[Lvl].Mi].It[Idx].Sub > 0 Then OpenSub(Lvl, Idx) Else PaintAll;
-  End Else If (CtxM[P[Lvl].Mi].It[Idx].Sub > 0) And (Lv = Lvl) Then OpenSub(Lvl, Idx);
+  End Else If (CtxM[P[Lvl].Mi].It[Idx].Sub > 0) And (Lv = Lvl) Then OpenSub(Lvl,
+    Idx);
  End;
 
 Begin
@@ -12920,10 +13456,14 @@ Begin
    If K = #0 Then Begin
     K2 := ReadKey;
     Case K2 Of
-     #72: Begin I := FirstEnabled(Lv, -1, P[Lv].Sel); If I > 0 Then Begin P[Lv].Sel := I; PaintAll; End; End;
-     #80: Begin I := FirstEnabled(Lv, 1, P[Lv].Sel); If I > 0 Then Begin P[Lv].Sel := I; PaintAll; End; End;
-     #71: Begin I := FirstEnabled(Lv, 1, 0); If I > 0 Then Begin P[Lv].Sel := I; PaintAll; End; End;
-     #79: Begin I := FirstEnabled(Lv, -1, CtxM[P[Lv].Mi].N + 1); If I > 0 Then Begin P[Lv].Sel := I; PaintAll; End; End;
+     #72: Begin I := FirstEnabled(Lv, -1, P[Lv].Sel);
+       If I > 0 Then Begin P[Lv].Sel := I; PaintAll; End; End;
+     #80: Begin I := FirstEnabled(Lv, 1, P[Lv].Sel);
+       If I > 0 Then Begin P[Lv].Sel := I; PaintAll; End; End;
+     #71: Begin I := FirstEnabled(Lv, 1, 0); If I > 0 Then Begin P[Lv].Sel := I;
+       PaintAll; End; End;
+     #79: Begin I := FirstEnabled(Lv, -1, CtxM[P[Lv].Mi].N + 1);
+       If I > 0 Then Begin P[Lv].Sel := I; PaintAll; End; End;
      #77: If (P[Lv].Sel > 0) And (CtxM[P[Lv].Mi].It[P[Lv].Sel].Sub > 0) Then
            Activate(Lv, P[Lv].Sel);
      #75: If Lv > 1 Then CloseTo(Lv - 1) Else Done := True;
@@ -12935,7 +13475,8 @@ Begin
     Else
      HK := UpCase(K);
      For I := 1 To CtxM[P[Lv].Mi].N Do
-      If (Not CtxM[P[Lv].Mi].It[I].Sep) And (CtxHotkey(CtxM[P[Lv].Mi].It[I].Cap) = HK) Then Begin
+      If (Not CtxM[P[Lv].Mi].It[I].Sep)
+        And (CtxHotkey(CtxM[P[Lv].Mi].It[I].Cap) = HK) Then Begin
        P[Lv].Sel := I;
        Activate(Lv, I);
        Break;
@@ -12959,11 +13500,16 @@ Const
 
 Procedure CtxViewsSub;
 Begin
- CtxAddChk(CM_VIEWS, '~D~iagramme de Gantt',   '', ACT_VIEW_GANTT, False, CurView = VIEW_GANTT);
- CtxAddChk(CM_VIEWS, '~R~eseau (PERT)',        '', ACT_VIEW_NET,   False, CurView = VIEW_NETWORK);
- CtxAddChk(CM_VIEWS, 'R~e~ssources',           '', ACT_VIEW_RES,   False, CurView = VIEW_RESOURCE);
- CtxAddChk(CM_VIEWS, '~U~tilisation',          '', ACT_VIEW_USAGE, False, CurView = VIEW_USAGE);
- CtxAddChk(CM_VIEWS, '~C~alendrier',           '', ACT_VIEW_CAL,   False, CurView = VIEW_CALENDAR);
+ CtxAddChk(CM_VIEWS, '~D~iagramme de Gantt',   '', ACT_VIEW_GANTT, False,
+   CurView = VIEW_GANTT);
+ CtxAddChk(CM_VIEWS, '~R~eseau (PERT)',        '', ACT_VIEW_NET,   False,
+   CurView = VIEW_NETWORK);
+ CtxAddChk(CM_VIEWS, 'R~e~ssources',           '', ACT_VIEW_RES,   False,
+   CurView = VIEW_RESOURCE);
+ CtxAddChk(CM_VIEWS, '~U~tilisation',          '', ACT_VIEW_USAGE, False,
+   CurView = VIEW_USAGE);
+ CtxAddChk(CM_VIEWS, '~C~alendrier',           '', ACT_VIEW_CAL,   False,
+   CurView = VIEW_CALENDAR);
 End;
 
 Procedure CtxColsSub;
@@ -12972,10 +13518,12 @@ Begin
  For F := 1 To 23 Do Begin
   If F = FLD_IND Then Continue;
   FieldDefaults(F, Tt, W);
-  CtxAddChk(CM_COLS, Tt, '', ACT_COL_SHOW + F, F = FLD_NAME, ColIndexOfField(F) > 0);
+  CtxAddChk(CM_COLS, Tt, '', ACT_COL_SHOW + F, F = FLD_NAME,
+    ColIndexOfField(F) > 0);
  End;
  CtxSep(CM_COLS);
- CtxAdd(CM_COLS, '~R~etablir les colonnes par defaut', '', ACT_COL_RESET, False);
+ CtxAdd(CM_COLS, '~R~etablir les colonnes par defaut', '', ACT_COL_RESET,
+   False);
 End;
 
 Procedure CtxPercentSub;
@@ -12994,9 +13542,11 @@ Procedure CtxLinksSub;
 Var NoTsk: Boolean;
 Begin
  NoTsk := CtxCurTask = Nil;
- CtxAdd(CM_LINKS, '~L~ier a la tache precedente', 'Ctrl+F2', ACT_LINK, (CurTaskIdx < 2) Or NoTsk);
+ CtxAdd(CM_LINKS, '~L~ier a la tache precedente', 'Ctrl+F2', ACT_LINK,
+   (CurTaskIdx < 2) Or NoTsk);
  CtxAdd(CM_LINKS, '~D~elier les predecesseurs',   '',        ACT_UNLINK, NoTsk);
- CtxAdd(CM_LINKS, 'D~e~finir les predecesseurs...', '',      ACT_SET_PRED, NoTsk);
+ CtxAdd(CM_LINKS, 'D~e~finir les predecesseurs...', '',      ACT_SET_PRED,
+   NoTsk);
 End;
 
 Procedure CtxPropsSub;
@@ -13008,7 +13558,8 @@ Begin
  CtxAdd(CM_PROPS, 'Code ~W~BS...',  '', ACT_SET_WBS,   NoTsk);
  CtxSep(CM_PROPS);
  CtxAddChk(CM_PROPS, 'Considerer comme ~j~alon', '', ACT_TOGGLE_MS,
-           NoTsk Or ((T <> Nil) And T^.IsSummary), (T <> Nil) And T^.IsMilestone);
+           NoTsk Or ((T <> Nil) And T^.IsSummary), (T <> Nil)
+             And T^.IsMilestone);
 End;
 
 Procedure CtxInsertSub;
@@ -13032,7 +13583,8 @@ Begin
  CtxAdd(CM_NAV, 'Aller a ~a~ujourd''hui',  '', ACT_GOTO_TODAY,  False);
  CtxAdd(CM_NAV, 'Aller au ~d~ebut du projet', '', ACT_GANTT_START, False);
  CtxAdd(CM_NAV, 'Aller a la ~f~in du projet', '', ACT_GANTT_END,   False);
- CtxAdd(CM_NAV, 'Aller a la ~t~ache selectionnee', '', ACT_SCROLL_TASK, CtxCurTask = Nil);
+ CtxAdd(CM_NAV, 'Aller a la ~t~ache selectionnee', '', ACT_SCROLL_TASK,
+   CtxCurTask = Nil);
 End;
 
 { Menu des cellules de la grille des taches }
@@ -13050,15 +13602,18 @@ Begin
  CtxAdd(0, 'Co~p~ier la tache',        'Ctrl+C', ACT_COPY, NoTsk);
  CtxAdd(0, 'Copier la ~c~ellule',      '',       ACT_COPY_CELL, NoTsk);
  CtxAdd(0, 'Co~l~ler',                 'Ctrl+V', ACT_PASTE, NoPaste);
- CtxAdd(0, 'Coller dans la cellu~l~e', '',       ACT_PASTE_CELL, NoPaste Or NoEdit);
+ CtxAdd(0, 'Coller dans la cellu~l~e', '',       ACT_PASTE_CELL, NoPaste
+   Or NoEdit);
  CtxAdd(0, '~E~ffacer la cellule',     '',       ACT_CLEAR_CELL, NoEdit);
  CtxAdd(0, '~D~upliquer la tache',     'Ctrl+D', ACT_DUP_TASK, NoTsk);
  CtxSep(0);
  CtxSubMenu(0, 'Inse~r~er', CM_INSERT, False);
  CtxAdd(0, '~S~upprimer la tache',     'Suppr',  ACT_DELETE, NoTsk);
  CtxSep(0);
- CtxAdd(0, '~M~onter la tache',        '', ACT_MOVE_UP, NoTsk Or (CurTaskIdx <= 1) Or ((T <> Nil) And T^.IsSummary));
- CtxAdd(0, 'D~e~scendre la tache',     '', ACT_MOVE_DN, NoTsk Or (CurTaskIdx >= Project.TaskCount) Or ((T <> Nil) And T^.IsSummary));
+ CtxAdd(0, '~M~onter la tache',        '', ACT_MOVE_UP, NoTsk
+   Or (CurTaskIdx <= 1) Or ((T <> Nil) And T^.IsSummary));
+ CtxAdd(0, 'D~e~scendre la tache',     '', ACT_MOVE_DN, NoTsk
+   Or (CurTaskIdx >= Project.TaskCount) Or ((T <> Nil) And T^.IsSummary));
  CtxAdd(0, '~A~baisser le niveau (retrait)', '', ACT_INDENT, NoTsk);
  CtxAdd(0, 'Re~m~onter le niveau',     '', ACT_OUTDENT, NoTsk);
  CtxSep(0);
@@ -13123,14 +13678,17 @@ Begin
  NoR := RVCur = Nil;
  NoPaste := Not CBHasText;
  CtxAdd(0, '~N~ouvelle ressource',       'Inser', ACT_RV_NEW, False);
- CtxAdd(0, '~M~odifier la cellule',      'F2',    ACT_RV_EDIT, NoR Or (ResViewCol < 1));
+ CtxAdd(0, '~M~odifier la cellule',      'F2',    ACT_RV_EDIT, NoR
+   Or (ResViewCol < 1));
  CtxSep(0);
  CtxAdd(0, 'Co~u~per la ressource',      'Ctrl+X', ACT_RV_CUT, NoR);
  CtxAdd(0, 'Co~p~ier la ressource',      'Ctrl+C', ACT_RV_COPY, NoR);
  CtxAdd(0, 'Copier la ~c~ellule',        '',       ACT_RV_COPYCELL, NoR);
  CtxAdd(0, 'Co~l~ler',                   'Ctrl+V', ACT_RV_PASTE, NoPaste);
- CtxAdd(0, 'Coller dans la cellu~l~e',   '',       ACT_RV_PASTECELL, NoPaste Or NoR Or (ResViewCol < 1));
- CtxAdd(0, '~E~ffacer la cellule',       '',       ACT_RV_CLEARCELL, NoR Or (ResViewCol < 1));
+ CtxAdd(0, 'Coller dans la cellu~l~e',   '',       ACT_RV_PASTECELL, NoPaste
+   Or NoR Or (ResViewCol < 1));
+ CtxAdd(0, '~E~ffacer la cellule',       '',       ACT_RV_CLEARCELL, NoR
+   Or (ResViewCol < 1));
  CtxAdd(0, '~D~upliquer la ressource',   '',       ACT_RV_DUP, NoR);
  CtxSep(0);
  CtxAdd(0, '~S~upprimer la ressource',   'Suppr',  ACT_RV_DEL, NoR);
@@ -13150,7 +13708,8 @@ Begin
  NoTsk := CtxCurTask = Nil;
  CtxAdd(0, '~I~nformations sur la tache...', '', ACT_TASKINFO, NoTsk);
  CtxAdd(0, 'Co~p~ier la tache',              'Ctrl+C', ACT_COPY, NoTsk);
- CtxAdd(0, 'Co~l~ler',                       'Ctrl+V', ACT_PASTE, Not CBHasText);
+ CtxAdd(0, 'Co~l~ler',                       'Ctrl+V', ACT_PASTE,
+   Not CBHasText);
  CtxSep(0);
  CtxSubMenu(0, 'Af~f~ichage', CM_VIEWS, False);
  CtxAdd(0, 'Proprietes du ~p~rojet...', '', ACT_PROPS, False);
@@ -13187,7 +13746,8 @@ Begin
   If Mouse.Y >= WorkY1 + RV_ROW_H Then Begin
    If (Row >= 1) And (Row <= Project.ResCount) Then ResViewSelRow := Row;
    For Col := 1 To 5 Do
-    If (Mouse.X >= RVColX[Col]) And (Mouse.X < RVColX[Col + 1]) Then ResViewCol := Col;
+    If (Mouse.X >= RVColX[Col]) And (Mouse.X < RVColX[Col + 1])
+      Then ResViewCol := Col;
   End;
   ShowContextMenu(4, Mouse.X, Mouse.Y);
   Exit;
@@ -13210,7 +13770,8 @@ Begin
   ShowContextMenu(1, Mouse.X, Mouse.Y);
   Exit;
  End;
- If InRect(Mouse.X, Mouse.Y, GanttX1, GanttBodyY1, GanttX2, GanttBodyY2) Then Begin
+ If InRect(Mouse.X, Mouse.Y, GanttX1, GanttBodyY1, GanttX2, GanttBodyY2) Then
+   Begin
   Idx := GridScrollY + ((Mouse.Y - GanttBodyY1) Div ROW_H) + 1;
   If (Idx >= 1) And (Idx <= Project.TaskCount) Then CurTaskIdx := Idx;
   ShowContextMenu(3, Mouse.X, Mouse.Y);
@@ -13223,8 +13784,10 @@ Procedure OpenContextAtSelection;
 Var X, Y: Integer;
 Begin
  If CurView = VIEW_RESOURCE Then Begin
-  Y := WorkY1 + RV_ROW_H + (ResViewSelRow - 1 - ResViewScrollY) * RV_ROW_H + RV_ROW_H;
-  If (ResViewCol >= 0) And (ResViewCol <= 5) Then X := RVColX[ResViewCol] + 10 Else X := 10;
+  Y := WorkY1 + RV_ROW_H + (ResViewSelRow - 1 - ResViewScrollY) * RV_ROW_H +
+    RV_ROW_H;
+  If (ResViewCol >= 0) And (ResViewCol <= 5) Then X := RVColX[ResViewCol] + 10
+    Else X := 10;
   ShowContextMenu(4, X, Y);
   Exit;
  End;
@@ -13280,7 +13843,8 @@ Begin
   ACT_COL_HIDE:   ColHideAt(CurColIdx);
   ACT_COL_FIT:    ColFitAt(CurColIdx);
   ACT_COL_FITALL: Begin For I := 1 To ColCount Do ColFitAt(I); End;
-  ACT_COL_RESET:  Begin InitColumns; CurColIdx := 3; GridScrollX := 0; NeedFullRedraw := True; End;
+  ACT_COL_RESET:  Begin InitColumns; CurColIdx := 3; GridScrollX := 0;
+    NeedFullRedraw := True; End;
   ACT_COL_WIDTH:  ActionColWidth;
   ACT_COL_RENAME: ActionColRename;
   ACT_GOTO_TODAY: ActionGotoToday;
@@ -13297,9 +13861,1047 @@ Begin
   ACT_RV_PASTECELL: ActionRVPasteCell;
   ACT_RV_CLEARCELL: ActionRVClearCell;
  Else
-  If (A > ACT_COL_SHOW) And (A <= ACT_COL_SHOW + 23) Then ColToggleField(A - ACT_COL_SHOW)
+  If (A > ACT_COL_SHOW) And (A <= ACT_COL_SHOW + 23)
+    Then ColToggleField(A - ACT_COL_SHOW)
   Else CtxDispatch := False;
  End;
+End;
+
+
+{ ====================================================================== }
+{   FORMAT : police, barres de Gantt, echelle, quadrillage, disposition  }
+{ ====================================================================== }
+
+Const
+ FM_GTEXT = 1;  FM_CRIT = 2;    FM_SUM = 3;     FM_MS = 4;    FM_BOLD = 5;
+ FM_BAR = 10;   FM_BSUM = 11;   FM_BCRIT = 12;  FM_BPROG = 13;
+ FM_BMS = 14;   FM_BLINK = 15;  FM_SHOWPROG = 16; FM_SHOWLINK = 17;
+ FM_TSTOP = 20; FM_TSBOT = 21;  FM_TSBG = 22;
+ FM_GV = 30;    FM_GH = 31;     FM_GCOL = 32;   FM_GRCOL = 33;
+ FM_GRIDC = 34; FM_GRIDR = 35;  FM_TODAY = 36;  FM_TODCOL = 37;
+ FM_WE = 38;    FM_WECOL = 39;
+ FM_SPLIT = 40; FM_ZOOM = 41;   FM_BGG = 42;    FM_BGGRID = 43;
+ FM_HDRBG = 44;
+
+Function FmtKind(Id: Integer): Integer;
+Begin
+ Case Id Of
+  FM_BOLD, FM_SHOWPROG, FM_SHOWLINK, FM_GV, FM_GH, FM_GRIDC, FM_GRIDR,
+  FM_TODAY, FM_WE: FmtKind := 2;
+  FM_SPLIT, FM_ZOOM: FmtKind := 3;
+  FM_TSTOP, FM_TSBOT: FmtKind := 4;
+ Else FmtKind := 1;
+ End;
+End;
+
+Function FmtLabel(Id: Integer): String;
+Begin
+ Case Id Of
+  FM_GTEXT: FmtLabel := Tr('Texte des taches|Task text|Aufgabentext');
+  FM_CRIT:  FmtLabel := Tr('Texte des taches critiques|Critical task ' +
+                           'text|Text kritischer Aufgaben');
+  FM_SUM:   FmtLabel := Tr('Texte des recapitulatives|Summary task text|' +
+                           'Text der Sammelaufgaben');
+  FM_MS:    FmtLabel := Tr('Texte des jalons|Milestone text|Text der ' +
+                           'Meilensteine');
+  FM_BOLD:  FmtLabel := Tr('Recapitulatives en gras|Bold summary tasks|' +
+                           'Sammelaufgaben fett');
+  FM_BAR:   FmtLabel := Tr('Barre des taches|Task bar|Aufgabenbalken');
+  FM_BSUM:  FmtLabel := Tr('Barre recapitulative|Summary bar|' +
+                           'Sammelbalken');
+  FM_BCRIT: FmtLabel := Tr('Barre critique|Critical bar|Kritischer Balken');
+  FM_BPROG: FmtLabel := Tr('Avancement|Progress|Fortschritt');
+  FM_BMS:   FmtLabel := Tr('Jalon|Milestone|Meilenstein');
+  FM_BLINK: FmtLabel := Tr('Liens|Links|Verknuepfungen');
+  FM_SHOWPROG: FmtLabel := Tr('Afficher l''avancement|Show progress|' +
+                              'Fortschritt anzeigen');
+  FM_SHOWLINK: FmtLabel := Tr('Afficher les liens|Show links|' +
+                              'Verknuepfungen anzeigen');
+  FM_TSTOP: FmtLabel := Tr('Niveau superieur|Top tier|Obere Ebene');
+  FM_TSBOT: FmtLabel := Tr('Niveau inferieur|Bottom tier|Untere Ebene');
+  FM_TSBG:  FmtLabel := Tr('Fond de l''echelle|Scale background|' +
+                           'Skalenhintergrund');
+  FM_GV:    FmtLabel := Tr('Lignes verticales du Gantt|Gantt vertical ' +
+                           'lines|Vertikale Gantt-Linien');
+  FM_GH:    FmtLabel := Tr('Lignes horizontales du Gantt|Gantt horizontal ' +
+                           'lines|Horizontale Gantt-Linien');
+  FM_GCOL:  FmtLabel := Tr('Couleur des lignes du Gantt|Gantt line ' +
+                           'colour|Farbe der Gantt-Linien');
+  FM_GRCOL: FmtLabel := Tr('Couleur des lignes de la grille|Grid line ' +
+                           'colour|Farbe der Tabellenlinien');
+  FM_GRIDC: FmtLabel := Tr('Lignes entre colonnes|Column lines|' +
+                           'Spaltenlinien');
+  FM_GRIDR: FmtLabel := Tr('Lignes entre les taches|Row lines|' +
+                           'Zeilenlinien');
+  FM_TODAY: FmtLabel := Tr('Ligne de la date courante|Current date line|' +
+                           'Linie des aktuellen Datums');
+  FM_TODCOL: FmtLabel := Tr('Couleur de la date courante|Current date ' +
+                            'colour|Farbe des aktuellen Datums');
+  FM_WE:    FmtLabel := Tr('Griser les week-ends|Shade weekends|' +
+                           'Wochenenden grau');
+  FM_WECOL: FmtLabel := Tr('Couleur des week-ends|Weekend colour|' +
+                           'Farbe der Wochenenden');
+  FM_SPLIT: FmtLabel := Tr('Largeur de la grille (pixels)|Grid width ' +
+                           '(pixels)|Tabellenbreite (Pixel)');
+  FM_ZOOM:  FmtLabel := Tr('Pixels par jour (zoom)|Pixels per day ' +
+                           '(zoom)|Pixel pro Tag (Zoom)');
+  FM_BGG:   FmtLabel := Tr('Fond du Gantt|Gantt background|' +
+                           'Gantt-Hintergrund');
+  FM_BGGRID: FmtLabel := Tr('Fond de la grille|Grid background|' +
+                            'Tabellenhintergrund');
+  FM_HDRBG: FmtLabel := Tr('Fond des en-tetes|Header background|' +
+                           'Kopfzeilenhintergrund');
+ Else FmtLabel := '?';
+ End;
+End;
+
+Function FmtGet(Id: Integer): Integer;
+Begin
+ FmtGet := 0;
+ Case Id Of
+  FM_GTEXT: FmtGet := CLR_GRID_TEXT;
+  FM_CRIT:  FmtGet := FmtCrit;
+  FM_SUM:   FmtGet := FmtSumCol;
+  FM_MS:    FmtGet := FmtMsCol;
+  FM_BOLD:  FmtGet := Ord(FmtBoldSum);
+  FM_BAR:   FmtGet := CLR_GANTT_BAR;
+  FM_BSUM:  FmtGet := CLR_GANTT_SUM;
+  FM_BCRIT: FmtGet := CLR_GANTT_CRIT;
+  FM_BPROG: FmtGet := CLR_GANTT_PROG;
+  FM_BMS:   FmtGet := CLR_GANTT_MS;
+  FM_BLINK: FmtGet := CLR_GANTT_LINK;
+  FM_SHOWPROG: FmtGet := Ord(FmtShowProg);
+  FM_SHOWLINK: FmtGet := Ord(FmtShowLinks);
+  FM_TSTOP: FmtGet := FmtTsTop;
+  FM_TSBOT: FmtGet := FmtTsBot;
+  FM_TSBG:  FmtGet := CLR_GANTT_HDR_BG;
+  FM_GV:    FmtGet := Ord(FmtGanttV);
+  FM_GH:    FmtGet := Ord(FmtGanttH);
+  FM_GCOL:  FmtGet := CLR_GANTT_GRID;
+  FM_GRCOL: FmtGet := CLR_GRID_LINE;
+  FM_GRIDC: FmtGet := Ord(FmtGridCols);
+  FM_GRIDR: FmtGet := Ord(FmtGridRows);
+  FM_TODAY: FmtGet := Ord(FmtShowToday);
+  FM_TODCOL: FmtGet := CLR_GANTT_TODAY;
+  FM_WE:    FmtGet := Ord(FmtShowWE);
+  FM_WECOL: FmtGet := CLR_GRID_ALT;
+  FM_SPLIT: FmtGet := SplitX;
+  FM_ZOOM:  FmtGet := DayPx;
+  FM_BGG:   FmtGet := CLR_GANTT_BG;
+  FM_BGGRID: FmtGet := CLR_GRID_BG;
+  FM_HDRBG: FmtGet := CLR_GRID_HDR_BG;
+ End;
+End;
+
+Procedure FmtSet(Id, V: Integer);
+Begin
+ Case Id Of
+  FM_GTEXT: CLR_GRID_TEXT := V;
+  FM_CRIT:  FmtCrit := V;
+  FM_SUM:   FmtSumCol := V;
+  FM_MS:    FmtMsCol := V;
+  FM_BOLD:  FmtBoldSum := V <> 0;
+  FM_BAR:   CLR_GANTT_BAR := V;
+  FM_BSUM:  CLR_GANTT_SUM := V;
+  FM_BCRIT: CLR_GANTT_CRIT := V;
+  FM_BPROG: CLR_GANTT_PROG := V;
+  FM_BMS:   CLR_GANTT_MS := V;
+  FM_BLINK: CLR_GANTT_LINK := V;
+  FM_SHOWPROG: FmtShowProg := V <> 0;
+  FM_SHOWLINK: FmtShowLinks := V <> 0;
+  FM_TSTOP: FmtTsTop := V;
+  FM_TSBOT: FmtTsBot := V;
+  FM_TSBG:  CLR_GANTT_HDR_BG := V;
+  FM_GV:    FmtGanttV := V <> 0;
+  FM_GH:    FmtGanttH := V <> 0;
+  FM_GCOL:  CLR_GANTT_GRID := V;
+  FM_GRCOL: CLR_GRID_LINE := V;
+  FM_GRIDC: FmtGridCols := V <> 0;
+  FM_GRIDR: FmtGridRows := V <> 0;
+  FM_TODAY: FmtShowToday := V <> 0;
+  FM_TODCOL: CLR_GANTT_TODAY := V;
+  FM_WE:    FmtShowWE := V <> 0;
+  FM_WECOL: CLR_GRID_ALT := V;
+  FM_SPLIT: Begin
+             If V < 80 Then V := 80;
+             If V > SCREEN_W - 100 Then V := SCREEN_W - 100;
+             SplitX := V;
+            End;
+  FM_ZOOM:  Begin
+             If V < 2 Then V := 2;
+             If V > 48 Then V := 48;
+             DayPx := V;
+            End;
+  FM_BGG:   CLR_GANTT_BG := V;
+  FM_BGGRID: CLR_GRID_BG := V;
+  FM_HDRBG: CLR_GRID_HDR_BG := V;
+ End;
+End;
+
+Function FmtChoiceCount(Id: Integer): Integer;
+Begin
+ If Id = FM_TSTOP Then FmtChoiceCount := 3 Else FmtChoiceCount := 4;
+End;
+
+Function FmtValueName(Id, V: Integer): String;
+Const
+ ColNames: Array[0..15] Of String[14] =
+  ('Noir', 'Bleu', 'Vert', 'Cyan', 'Rouge', 'Magenta', 'Marron',
+   'Gris clair', 'Gris fonce', 'Bleu clair', 'Vert clair', 'Cyan clair',
+   'Rouge clair', 'Magenta clair', 'Jaune', 'Blanc');
+Begin
+ Case FmtKind(Id) Of
+  1: FmtValueName := ColNames[V And 15];
+  2: If V <> 0 Then FmtValueName := '[X] ' + Tr('Oui|Yes|Ja')
+     Else FmtValueName := '[ ] ' + Tr('Non|No|Nein');
+  3: FmtValueName := IntToStr(V);
+ Else
+  If Id = FM_TSTOP Then
+   Case V Of
+    1: FmtValueName := Tr('Annees|Years|Jahre');
+    2: FmtValueName := Tr('Semaines|Weeks|Wochen');
+   Else FmtValueName := Tr('Mois|Months|Monate');
+   End
+  Else
+   Case V Of
+    1: FmtValueName := Tr('Numeros des jours|Day numbers|Tagesnummern');
+    2: FmtValueName := Tr('Noms des jours|Day names|Tagesnamen');
+    3: FmtValueName := Tr('Aucun|None|Keine');
+   Else FmtValueName := Tr('Automatique|Automatic|Automatisch');
+   End;
+ End;
+End;
+
+{ Boite de dialogue generique : Ids = liste de codes FM_xxx (un par car.) }
+Procedure FmtDialog(Const Title, Ids: String);
+Var X1, Y1, X2, Y2, X, N, Sel, I, Id, V, Mx: Integer; K, K2: Char;
+    Done, Dirty: Boolean; S: String;
+
+ Procedure Change(Dir: Integer; Prompt: Boolean);
+ Var Cur, Q: Integer; T: String;
+ Begin
+  Id := Ord(Ids[Sel]);
+  Cur := FmtGet(Id);
+  Case FmtKind(Id) Of
+   1: FmtSet(Id, (Cur + Dir + 16) And 15);
+   2: FmtSet(Id, 1 - Cur);
+   3: If Prompt Then Begin
+       T := IntToStr(Cur);
+       If InputDlg(Title, FmtLabel(Id) + ' :', T, 4) Then Begin
+        Q := StrToIntDef(T, -1);
+        If Q >= 0 Then FmtSet(Id, Q);
+       End;
+      End
+      Else If Id = FM_SPLIT Then FmtSet(Id, Cur + Dir * 10)
+      Else FmtSet(Id, Cur + Dir);
+  Else
+   Mx := FmtChoiceCount(Id);
+   FmtSet(Id, (Cur + Dir + Mx) Mod Mx);
+  End;
+  NeedFullRedraw := True;
+  Dirty := True;
+ End;
+
+ Procedure Paint;
+ Var R, Y, Cur: Integer;
+ Begin
+  HideMouse;
+  DlgFrame(X1, Y1, X2, Y2, Title);
+  For R := 1 To N Do Begin
+   Y := Y1 + 30 + (R - 1) * 20;
+   Id := Ord(Ids[R]);
+   Cur := FmtGet(Id);
+   If R = Sel Then Begin
+    FillBox(X1 + 8, Y - 2, X2 - 8, Y + 15, CLR_LBLUE);
+    SetColor(CLR_WHITE);
+   End Else SetColor(CLR_BLACK);
+   OutTextXY(X1 + 14, Y + 3, FmtLabel(Id));
+   If FmtKind(Id) = 1 Then Begin
+    FillBox(X1 + 290, Y, X1 + 312, Y + 12, Cur And 15);
+    FrameBox(X1 + 290, Y, X1 + 312, Y + 12, CLR_BLACK);
+    If R = Sel Then SetColor(CLR_WHITE) Else SetColor(CLR_BLACK);
+    OutTextXY(X1 + 320, Y + 3, FmtValueName(Id, Cur));
+   End Else Begin
+    If R = Sel Then SetColor(CLR_WHITE) Else SetColor(CLR_BLACK);
+    OutTextXY(X1 + 290, Y + 3, FmtValueName(Id, Cur));
+   End;
+  End;
+  Y := Y1 + 34 + N * 20;
+  SetColor(CLR_DGRAY);
+  OutTextXY(X1 + 14, Y, Tr('Haut/Bas, Gauche/Droite ou clic pour changer|' +
+            'Up/Down, Left/Right or click to change|Pfeile oder Klick'));
+  CosBtnN := 0; X := X1 + 14;
+  CosBtnAdd(X, Y2 - 32, 1, Tr('Par defaut|Defaults|Standard'));
+  CosBtnAdd(X, Y2 - 32, 2, Tr('Fermer|Close|Schliessen'));
+  ShowMouse;
+ End;
+
+Begin
+ N := Length(Ids);
+ X1 := 70; X2 := 570;
+ Y1 := 130 - (N * 10); If Y1 < 20 Then Y1 := 20;
+ Y2 := Y1 + 80 + N * 20;
+ Sel := 1; Done := False; Dirty := True;
+ Repeat
+  If Dirty Then Begin Paint; Dirty := False; End;
+  UpdateMouse;
+  If KeyPressed Then Begin
+   K := ReadKey;
+   If K = #0 Then Begin
+    K2 := ReadKey;
+    Case K2 Of
+     #72: If Sel > 1 Then Dec(Sel) Else Sel := N;
+     #80: If Sel < N Then Inc(Sel) Else Sel := 1;
+     #75: Change(-1, False);
+     #77: Change(1, False);
+    End;
+    Dirty := True;
+   End Else Case K Of
+    #27: Done := True;
+    ' ', #13: Begin
+              If FmtKind(Ord(Ids[Sel])) = 3 Then Change(1, True)
+              Else Change(1, False);
+             End;
+    'd', 'D': Begin FmtDefaults; NeedFullRedraw := True; Dirty := True; End;
+   End;
+  End;
+  If LeftPressed Then Begin
+   Id := CosBtnAt(Mouse.X, Mouse.Y);
+   If Id = 1 Then Begin
+    FmtDefaults; NeedFullRedraw := True; Dirty := True;
+   End Else If Id = 2 Then Done := True
+   Else For I := 1 To N Do
+    If InRect(Mouse.X, Mouse.Y, X1 + 8, Y1 + 28 + (I - 1) * 20, X2 - 8,
+              Y1 + 45 + (I - 1) * 20) Then Begin
+     Sel := I;
+     If FmtKind(Ord(Ids[I])) = 3 Then Change(1, True)
+     Else If Mouse.X > X1 + 280 Then Change(1, False);
+     Dirty := True;
+    End;
+  End;
+  Delay(10);
+ Until Done;
+ NeedFullRedraw := True;
+End;
+
+Procedure ActionFmtFont;
+Begin
+ FmtDialog(Tr('Police|Font|Schrift'),
+  Chr(FM_GTEXT) + Chr(FM_CRIT) + Chr(FM_SUM) + Chr(FM_MS) + Chr(FM_BOLD));
+End;
+
+Procedure ActionFmtBar;
+Begin
+ FmtDialog(Tr('Barre de Gantt|Gantt bar|Gantt-Balken'),
+  Chr(FM_BAR) + Chr(FM_BSUM) + Chr(FM_BCRIT) + Chr(FM_BPROG) + Chr(FM_BMS) +
+  Chr(FM_BLINK) + Chr(FM_SHOWPROG) + Chr(FM_SHOWLINK));
+End;
+
+Procedure ActionFmtTs;
+Begin
+ FmtDialog(Tr('Echelle de temps|Timescale|Zeitskala'),
+  Chr(FM_TSTOP) + Chr(FM_TSBOT) + Chr(FM_TSBG) + Chr(FM_ZOOM));
+End;
+
+Procedure ActionFmtGrid;
+Begin
+ FmtDialog(Tr('Quadrillage|Gridlines|Gitternetzlinien'),
+  Chr(FM_GV) + Chr(FM_GH) + Chr(FM_GCOL) + Chr(FM_GRIDC) + Chr(FM_GRIDR) +
+  Chr(FM_GRCOL) + Chr(FM_TODAY) + Chr(FM_TODCOL) + Chr(FM_WE) +
+  Chr(FM_WECOL));
+End;
+
+Procedure ActionFmtLayout;
+Begin
+ FmtDialog(Tr('Disposition|Layout|Layout'),
+  Chr(FM_SPLIT) + Chr(FM_ZOOM) + Chr(FM_BGG) + Chr(FM_BGGRID) +
+  Chr(FM_HDRBG) + Chr(FM_SHOWLINK));
+End;
+
+{ ====================================================================== }
+{   Insertion : colonnes, note, ressource                                }
+{ ====================================================================== }
+
+Procedure ActionInsResource;
+Begin
+ ActionView(VIEW_RESOURCE);
+ ActionRVNew;
+ StatusMsg := Tr('Ressource ajoutee|Resource added|Ressource hinzugefuegt');
+ NeedStatRedraw := True;
+End;
+
+Procedure ActionInsNote;
+Var T: PTask; S: String;
+Begin
+ If (CurTaskIdx < 1) Or (CurTaskIdx > Project.TaskCount) Then Exit;
+ T := Project.Tasks[CurTaskIdx];
+ If T = Nil Then Exit;
+ S := T^.Notes;
+ If InputDlg(Tr('Note|Note|Notiz'),
+     Tr('Note de la tache :|Task note:|Aufgabennotiz:'), S, 120) Then Begin
+  T^.Notes := S;
+  Project.Dirty := True;
+  If ColIndexOfField(FLD_NOTES) = 0 Then ColToggleField(FLD_NOTES);
+ End;
+ NeedFullRedraw := True;
+End;
+
+Procedure DoColumnsDialog;
+Var X1, Y1, X2, Y2, X, Sel, I, Id, Row, Col: Integer; K, K2: Char;
+    Done, Dirty: Boolean; Fl: Array[1..24] Of Byte; N: Integer;
+
+ Procedure Toggle;
+ Begin
+  If Fl[Sel] = FLD_NAME Then Begin
+   StatusMsg := Tr('La colonne Nom ne peut pas etre masquee|The name ' +
+                   'column cannot be hidden|Die Namensspalte bleibt');
+   NeedStatRedraw := True;
+  End Else ColToggleField(Fl[Sel]);
+  Dirty := True;
+ End;
+
+ Procedure Paint;
+ Var R, C, Y, Xc, J: Integer; Tt: String; W: Integer;
+ Begin
+  HideMouse;
+  DlgFrame(X1, Y1, X2, Y2, Tr('Colonnes du tableau|Table columns|' +
+           'Tabellenspalten'));
+  For J := 1 To N Do Begin
+   R := (J - 1) Mod 11; C := (J - 1) Div 11;
+   Y := Y1 + 32 + R * 18; Xc := X1 + 14 + C * 250;
+   If J = Sel Then Begin
+    FillBox(Xc - 4, Y - 2, Xc + 236, Y + 14, CLR_LBLUE); SetColor(CLR_WHITE);
+   End Else SetColor(CLR_BLACK);
+   FieldDefaults(Fl[J], Tt, W);
+   If ColIndexOfField(Fl[J]) > 0 Then Tt := '[X] ' + Tt
+   Else Tt := '[ ] ' + Tt;
+   OutTextXY(Xc, Y + 3, Tt);
+  End;
+  SetColor(CLR_DGRAY);
+  OutTextXY(X1 + 14, Y2 - 52, Tr('Espace ou clic : afficher / masquer ' +
+            'la colonne|Space or click: show / hide the column|' +
+            'Leertaste oder Klick: Spalte ein/aus'));
+  CosBtnN := 0; X := X1 + 14;
+  CosBtnAdd(X, Y2 - 32, 1, Tr('Fermer|Close|Schliessen'));
+  ShowMouse;
+ End;
+
+Begin
+ N := 0;
+ For I := 1 To 23 Do
+  If I <> FLD_IND Then Begin Inc(N); Fl[N] := I; End;
+ X1 := 60; Y1 := 70; X2 := 580; Y2 := 370;
+ Sel := 1; Done := False; Dirty := True;
+ Repeat
+  If Dirty Then Begin Paint; Dirty := False; End;
+  UpdateMouse;
+  If KeyPressed Then Begin
+   K := ReadKey;
+   If K = #0 Then Begin
+    K2 := ReadKey;
+    Case K2 Of
+     #72: If Sel > 1 Then Dec(Sel);
+     #80: If Sel < N Then Inc(Sel);
+     #75: If Sel > 11 Then Dec(Sel, 11);
+     #77: If Sel + 11 <= N Then Inc(Sel, 11);
+    End;
+    Dirty := True;
+   End Else Case K Of
+    #27, #13: Done := True;
+    ' ': Toggle;
+   End;
+  End;
+  If LeftPressed Then Begin
+   Id := CosBtnAt(Mouse.X, Mouse.Y);
+   If Id = 1 Then Done := True
+   Else For I := 1 To N Do Begin
+    Row := (I - 1) Mod 11; Col := (I - 1) Div 11;
+    If InRect(Mouse.X, Mouse.Y, X1 + 10 + Col * 250, Y1 + 30 + Row * 18,
+              X1 + 250 + Col * 250, Y1 + 46 + Row * 18) Then Begin
+     Sel := I; Toggle;
+    End;
+   End;
+  End;
+  Delay(10);
+ Until Done;
+ NeedFullRedraw := True;
+End;
+
+{ ====================================================================== }
+{   Projet : calendriers                                                 }
+{ ====================================================================== }
+
+Function CalExcText(Const E: TCalExc): String;
+Begin
+ If E.IsWork Then
+  CalExcText := ShortDateStr(E.D) + '  ' + Tr('Travaille|Working|Arbeitstag')
+ Else
+  CalExcText := ShortDateStr(E.D) + '  ' + Tr('Chome|Non-working|Frei');
+End;
+
+Procedure CalSetDefaultName(C: PCalendar; N: Integer);
+Begin
+ C^.Name := Copy(Tr('Calendrier|Calendar|Kalender') + ' ' + IntToStr(N), 1, 20);
+End;
+
+Procedure CalDelete(Idx: Integer);
+Var I: Integer; T: PTask; R: PResource;
+Begin
+ If (Project.CalCount <= 1) Or (Idx < 1) Or (Idx > Project.CalCount) Then
+  Exit;
+ If Project.Calendars[Idx] <> Nil Then
+  FreeMem(Project.Calendars[Idx], SizeOf(TCalendar));
+ For I := Idx To Project.CalCount - 1 Do
+  Project.Calendars[I] := Project.Calendars[I + 1];
+ Project.Calendars[Project.CalCount] := Nil;
+ Dec(Project.CalCount);
+ For I := 1 To Project.TaskCount Do Begin
+  T := Project.Tasks[I];
+  If T <> Nil Then Begin
+   If T^.Calendar = Idx Then T^.Calendar := 0
+   Else If T^.Calendar > Idx Then Dec(T^.Calendar);
+  End;
+ End;
+ For I := 1 To Project.ResCount Do Begin
+  R := Project.Resources[I];
+  If R <> Nil Then Begin
+   If R^.Calendar = Idx Then R^.Calendar := 0
+   Else If R^.Calendar > Idx Then Dec(R^.Calendar);
+  End;
+ End;
+ If Project.DefCalendar = Idx Then Project.DefCalendar := 1
+ Else If Project.DefCalendar > Idx Then Dec(Project.DefCalendar);
+End;
+
+Procedure DoCalendarDialog;
+Var X1, Y1, X2, Y2, X, Sel, ExSel, ExTop, I, J, Id: Integer; K, K2: Char;
+    Done, Dirty, Changed: Boolean; C, C2: PCalendar; S: String; D: TDate;
+    DayOrd: Array[1..7] Of Integer;
+
+ Function Cur: PCalendar;
+ Begin
+  If (Sel >= 1) And (Sel <= Project.CalCount) Then Cur := Project.Calendars[Sel]
+  Else Cur := Nil;
+ End;
+
+ Procedure Paint;
+ Var R, Y, Dw, Bx: Integer; P: PCalendar;
+ Begin
+  P := Cur;
+  HideMouse;
+  DlgFrame(X1, Y1, X2, Y2, Tr('Calendriers du projet|Project calendars|' +
+           'Projektkalender'));
+  SetColor(CLR_BLACK);
+  OutTextXY(X1 + 14, Y1 + 28, Tr('Calendriers|Calendars|Kalender'));
+  FillBox(X1 + 12, Y1 + 42, X1 + 180, Y1 + 42 + 14 * 12 + 2, CLR_WHITE);
+  FrameBox(X1 + 12, Y1 + 42, X1 + 180, Y1 + 42 + 14 * 12 + 2, CLR_WIN_LO);
+  For R := 1 To Project.CalCount Do Begin
+   Y := Y1 + 44 + (R - 1) * 14;
+   If R > 12 Then Break;
+   If R = Sel Then Begin
+    FillBox(X1 + 13, Y - 1, X1 + 179, Y + 11, CLR_LBLUE); SetColor(CLR_WHITE);
+   End Else SetColor(CLR_BLACK);
+   S := Project.Calendars[R]^.Name;
+   If R = Project.DefCalendar Then S := S + ' *';
+   OutTextXY(X1 + 16, Y + 2, Copy(S, 1, 20));
+  End;
+  If P <> Nil Then Begin
+   SetColor(CLR_BLACK);
+   OutTextXY(X1 + 200, Y1 + 28, Tr('Jours ouvres|Working days|Arbeitstage'));
+   For R := 1 To 7 Do Begin
+    Dw := DayOrd[R];
+    Bx := X1 + 200 + (R - 1) * 46;
+    FillBox(Bx, Y1 + 44, Bx + 12, Y1 + 56, CLR_WHITE);
+    FrameBox(Bx, Y1 + 44, Bx + 12, Y1 + 56, CLR_WIN_LO);
+    If (P^.WorkMask And (1 Shl Dw)) <> 0 Then Begin
+     SetColor(CLR_BLACK);
+     OutTextXY(Bx + 2, Y1 + 47, 'x');
+    End;
+    SetColor(CLR_BLACK);
+    OutTextXY(Bx + 16, Y1 + 47, DayShortName(Dw));
+   End;
+   OutTextXY(X1 + 200, Y1 + 70, Tr('Heures de travail|Working hours|' +
+             'Arbeitszeit') + ' : ' + IntToStr(P^.StartHour) + 'h - ' +
+             IntToStr(P^.EndHour) + 'h');
+   OutTextXY(X1 + 200, Y1 + 94, Tr('Exceptions (jours particuliers)|' +
+             'Exceptions (special days)|Ausnahmen'));
+   FillBox(X1 + 200, Y1 + 108, X1 + 480, Y1 + 108 + 8 * 14 + 2, CLR_WHITE);
+   FrameBox(X1 + 200, Y1 + 108, X1 + 480, Y1 + 108 + 8 * 14 + 2, CLR_WIN_LO);
+   For R := 1 To 8 Do Begin
+    J := ExTop + R;
+    If J > P^.ExcCount Then Break;
+    Y := Y1 + 110 + (R - 1) * 14;
+    If J = ExSel Then Begin
+     FillBox(X1 + 201, Y - 1, X1 + 479, Y + 11, CLR_LBLUE);
+     SetColor(CLR_WHITE);
+    End Else SetColor(CLR_BLACK);
+    OutTextXY(X1 + 204, Y + 2, CalExcText(P^.Excs[J]));
+   End;
+  End;
+  CosBtnN := 0; X := X1 + 12;
+  CosBtnAdd(X, Y2 - 52, 1, Tr('Nouveau|New|Neu'));
+  CosBtnAdd(X, Y2 - 52, 2, Tr('Renommer|Rename|Umbenennen'));
+  CosBtnAdd(X, Y2 - 52, 3, Tr('Supprimer|Delete|Loeschen'));
+  CosBtnAdd(X, Y2 - 52, 4, Tr('Par defaut|Make default|Standard'));
+  X := X1 + 12;
+  CosBtnAdd(X, Y2 - 28, 5, Tr('Debut -|Start -|Beginn -'));
+  CosBtnAdd(X, Y2 - 28, 6, Tr('Debut +|Start +|Beginn +'));
+  CosBtnAdd(X, Y2 - 28, 7, Tr('Fin -|End -|Ende -'));
+  CosBtnAdd(X, Y2 - 28, 8, Tr('Fin +|End +|Ende +'));
+  CosBtnAdd(X, Y2 - 28, 9, Tr('Exception +|Exception +|Ausnahme +'));
+  CosBtnAdd(X, Y2 - 28, 10, Tr('Exception -|Exception -|Ausnahme -'));
+  CosBtnAdd(X, Y2 - 28, 11, Tr('Fermer|Close|Schliessen'));
+  ShowMouse;
+ End;
+
+Begin
+ DayOrd[1] := 1; DayOrd[2] := 2; DayOrd[3] := 3; DayOrd[4] := 4;
+ DayOrd[5] := 5; DayOrd[6] := 6; DayOrd[7] := 0;
+ X1 := 30; Y1 := 40; X2 := 610; Y2 := 410;
+ Sel := Project.DefCalendar; If Sel < 1 Then Sel := 1;
+ ExSel := 0; ExTop := 0; Done := False; Dirty := True; Changed := False;
+ Repeat
+  C := Cur;
+  If Dirty Then Begin Paint; Dirty := False; End;
+  UpdateMouse; Id := 0;
+  If KeyPressed Then Begin
+   K := ReadKey;
+   If K = #0 Then Begin
+    K2 := ReadKey;
+    If (K2 = #72) And (Sel > 1) Then Begin Dec(Sel); ExSel := 0; ExTop := 0;
+      End;
+    If (K2 = #80) And (Sel < Project.CalCount) Then Begin
+     Inc(Sel); ExSel := 0; ExTop := 0;
+    End;
+    Dirty := True;
+   End Else If K = #27 Then Id := 11;
+  End;
+  If LeftPressed Then Begin
+   Id := CosBtnAt(Mouse.X, Mouse.Y);
+   If Id = 0 Then Begin
+    For I := 1 To Project.CalCount Do
+     If (I <= 12) And InRect(Mouse.X, Mouse.Y, X1 + 12, Y1 + 43 + (I - 1) * 14,
+        X1 + 180, Y1 + 56 + (I - 1) * 14) Then Begin
+      Sel := I; ExSel := 0; ExTop := 0; Dirty := True;
+     End;
+    If C <> Nil Then Begin
+     For I := 1 To 7 Do
+      If InRect(Mouse.X, Mouse.Y, X1 + 200 + (I - 1) * 46, Y1 + 42,
+                X1 + 238 + (I - 1) * 46, Y1 + 58) Then Begin
+       C^.WorkMask := C^.WorkMask Xor (1 Shl DayOrd[I]);
+       If (C^.WorkMask And 127) = 0 Then
+        C^.WorkMask := C^.WorkMask Xor (1 Shl DayOrd[I]);
+       Changed := True; Dirty := True;
+      End;
+     For I := 1 To 8 Do
+      If (ExTop + I <= C^.ExcCount) And InRect(Mouse.X, Mouse.Y, X1 + 200,
+         Y1 + 109 + (I - 1) * 14, X1 + 480, Y1 + 122 + (I - 1) * 14) Then Begin
+       ExSel := ExTop + I; Dirty := True;
+      End;
+    End;
+   End;
+  End;
+  If (Id <> 0) And (C <> Nil) Then Begin
+   Case Id Of
+    1: If Project.CalCount < MAX_CALENDARS Then Begin
+        C2 := NewCalendar;
+        C2^ := C^;
+        CalSetDefaultName(C2, Project.CalCount + 1);
+        Inc(Project.CalCount);
+        Project.Calendars[Project.CalCount] := C2;
+        Sel := Project.CalCount; ExSel := 0; ExTop := 0; Changed := True;
+       End;
+    2: Begin
+        S := C^.Name;
+        If InputDlg(Tr('Calendrier|Calendar|Kalender'),
+           Tr('Nom du calendrier :|Calendar name:|Kalendername:'), S, 20) Then
+         If TrimStr(S) <> '' Then Begin C^.Name := TrimStr(S); Changed := True;
+           End;
+       End;
+    3: If Project.CalCount > 1 Then Begin
+        CalDelete(Sel);
+        If Sel > Project.CalCount Then Sel := Project.CalCount;
+        ExSel := 0; ExTop := 0; Changed := True;
+       End Else MessageBox(Tr('Calendrier|Calendar|Kalender'),
+                 Tr('Il faut conserver au moins un calendrier.|At least one ' +
+                 'calendar is required.|Mindestens ein Kalender noetig.'));
+    4: Begin Project.DefCalendar := Sel; Changed := True; End;
+    5: If C^.StartHour > 0 Then Begin Dec(C^.StartHour); Changed := True; End;
+    6: If C^.StartHour + 1 < C^.EndHour Then Begin
+        Inc(C^.StartHour); Changed := True;
+       End;
+    7: If C^.EndHour > C^.StartHour + 1 Then Begin
+        Dec(C^.EndHour); Changed := True;
+       End;
+    8: If C^.EndHour < 24 Then Begin Inc(C^.EndHour); Changed := True; End;
+    9: If C^.ExcCount < 32 Then Begin
+        S := ShortDateStr(Project.CurrentDt);
+        If InputDlg(Tr('Exception|Exception|Ausnahme'),
+           Tr('Date (JJ/MM/AAAA) :|Date (DD/MM/YYYY):|Datum (TT.MM.JJJJ):'),
+           S, 12) Then
+         If ParseDateStr(S, D) Then Begin
+          J := 0;
+          For I := 1 To C^.ExcCount Do If C^.Excs[I].D = D Then J := I;
+          If J = 0 Then Begin
+           Inc(C^.ExcCount); J := C^.ExcCount; C^.Excs[J].D := D;
+          End;
+          C^.Excs[J].IsWork := CosAsk(Tr('Exception|Exception|Ausnahme'),
+            ShortDateStr(D),
+            Tr('Jour travaille ? (Non = jour chome)|Working day? (No = ' +
+               'non-working)|Arbeitstag? (Nein = frei)'));
+          ExSel := J; Changed := True;
+         End Else MessageBox(Tr('Exception|Exception|Ausnahme'),
+                   Tr('Date invalide.|Invalid date.|Ungueltiges Datum.'));
+       End;
+    10: If (ExSel >= 1) And (ExSel <= C^.ExcCount) Then Begin
+         For I := ExSel To C^.ExcCount - 1 Do C^.Excs[I] := C^.Excs[I + 1];
+         Dec(C^.ExcCount); ExSel := 0; Changed := True;
+        End;
+    11: Done := True;
+   End;
+   Dirty := True;
+  End;
+  If (ExSel > 8) And (ExTop + 8 < ExSel) Then ExTop := ExSel - 8;
+  Delay(10);
+ Until Done;
+ If Changed Then Begin
+  Project.Dirty := True;
+  CPMRecompute;
+ End;
+ NeedFullRedraw := True;
+End;
+
+{ ====================================================================== }
+{   Projet : statistiques                                                }
+{ ====================================================================== }
+
+Procedure GenReportStats;
+Var I, N, NS, NP, NC, Crit, MS, Over, Late: Integer; T: PTask;
+    SumPct, W, ActW: LongInt; Dd: LongInt; Pct: Integer;
+Begin
+ GenReportHeader(Tr('STATISTIQUES DU PROJET|PROJECT STATISTICS|' +
+                    'PROJEKTSTATISTIK'));
+ N := 0; NS := 0; NP := 0; NC := 0; Crit := 0; MS := 0; Over := 0; Late := 0;
+ SumPct := 0; W := 0; ActW := 0;
+ For I := 1 To Project.TaskCount Do Begin
+  T := Project.Tasks[I];
+  If (T = Nil) Or T^.IsSummary Then Continue;
+  Inc(N);
+  SumPct := SumPct + T^.PercentDone;
+  W := W + T^.Work; ActW := ActW + T^.ActualWork;
+  If T^.PercentDone >= 100 Then Inc(NC)
+  Else If T^.PercentDone > 0 Then Inc(NP)
+  Else Inc(NS);
+  If T^.Critical Then Inc(Crit);
+  If T^.IsMilestone Then Inc(MS);
+  If (T^.PercentDone < 100) And (T^.Finish < Project.StatusDate) Then
+   Inc(Over);
+  If (T^.BaselineFinish > 0) And (T^.Finish > T^.BaselineFinish) Then
+   Inc(Late);
+ End;
+ If N > 0 Then Pct := Integer(SumPct Div N) Else Pct := 0;
+ Dd := Project.FinishDate - Project.StartDate + 1;
+ RptAdd('  ' + Tr('CALENDRIER|SCHEDULE|ZEITPLAN'));
+ RptAdd('   ' + PadRight(Tr('Debut|Start|Beginn'), 24) + ': ' +
+        ShortDateStr(Project.StartDate));
+ RptAdd('   ' + PadRight(Tr('Fin|Finish|Ende'), 24) + ': ' +
+        ShortDateStr(Project.FinishDate));
+ RptAdd('   ' + PadRight(Tr('Duree (jours civils)|Duration (calendar ' +
+        'days)|Dauer (Kalendertage)'), 24) + ': ' + IntToStr(Dd));
+ RptAdd('   ' + PadRight(Tr('Date d''etat|Status date|Stichtag'), 24) + ': ' +
+        ShortDateStr(Project.StatusDate));
+ RptAdd('');
+ RptAdd('  ' + Tr('AVANCEMENT|PROGRESS|FORTSCHRITT'));
+ RptAdd('   ' + PadRight(Tr('Taches (hors recapitulatives)|Tasks (excluding ' +
+        'summaries)|Aufgaben (ohne Sammelaufgaben)'), 36) + ': ' +
+        IntToStr(N));
+ RptAdd('   ' + PadRight(Tr('Non commencees|Not started|Nicht begonnen'),
+        36) + ': ' + IntToStr(NS));
+ RptAdd('   ' + PadRight(Tr('En cours|In progress|In Arbeit'), 36) + ': ' +
+        IntToStr(NP));
+ RptAdd('   ' + PadRight(Tr('Terminees|Completed|Abgeschlossen'), 36) + ': ' +
+        IntToStr(NC));
+ RptAdd('   ' + PadRight(Tr('% acheve moyen|Average % complete|' +
+        'Durchschnittlicher Fortschritt'), 36) + ': ' + IntToStr(Pct) + ' %');
+ RptAdd('   ' + PadRight(Tr('En retard sur la date d''etat|Late against ' +
+        'status date|Ueberfaellig'), 36) + ': ' + IntToStr(Over));
+ RptAdd('   ' + PadRight(Tr('En retard sur le planning de base|Late against ' +
+        'baseline|Spaeter als Basisplan'), 36) + ': ' + IntToStr(Late));
+ RptAdd('   ' + PadRight(Tr('Critiques|Critical|Kritisch'), 36) + ': ' +
+        IntToStr(Crit));
+ RptAdd('   ' + PadRight(Tr('Jalons|Milestones|Meilensteine'), 36) + ': ' +
+        IntToStr(MS));
+ RptAdd('');
+ RptAdd('  ' + Tr('TRAVAIL ET COUTS|WORK AND COSTS|ARBEIT UND KOSTEN'));
+ RptAdd('   ' + PadRight(Tr('Travail prevu (h)|Planned work (h)|Geplante ' +
+        'Arbeit (h)'), 36) + ': ' + IntToStr(W Div 10));
+ RptAdd('   ' + PadRight(Tr('Travail reel (h)|Actual work (h)|Ist-Arbeit (h)'),
+        36) + ': ' + IntToStr(ActW Div 10));
+ RptAdd('   ' + PadRight(Tr('Ressources|Resources|Ressourcen'), 36) + ': ' +
+        IntToStr(Project.ResCount));
+ RptAdd('   ' + PadRight(Tr('Affectations|Assignments|Zuordnungen'), 36) +
+        ': ' + IntToStr(Project.AsgCount));
+ RptAdd('');
+ RptAdd('  ' + Tr('PHASES (NIVEAU 1)|PHASES (LEVEL 1)|PHASEN (EBENE 1)'));
+ For I := 1 To Project.TaskCount Do Begin
+  T := Project.Tasks[I];
+  If (T <> Nil) And T^.IsSummary And (T^.OutlineLv <= 2) Then
+   RptAdd('   ' + PadRight(Copy(T^.Name, 1, 34), 36) +
+          PadLeft(IntToStr(T^.PercentDone), 4) + ' %   ' +
+          ShortDateStr(T^.Start) + ' - ' + ShortDateStr(T^.Finish));
+ End;
+ If CosNProc > 0 Then Begin
+  RptAdd('');
+  RptAdd('  COSMIC : ' + IntToStr(CosNProc) + ' ' +
+         Tr('processus|processes|Prozesse') + ', ' + IntToStr(CosTotal) +
+         ' CFP');
+ End;
+ If FpaN > 0 Then
+  RptAdd('  IFPUG  : ' + IntToStr(FpaN) + ' ' +
+         Tr('composants|components|Komponenten') + ', ' +
+         IntToStr(FpaUfp) + ' UFP');
+End;
+
+Procedure ActionProjStats;
+Begin
+ GenReportStats;
+ DoReportPreview;
+ NeedFullRedraw := True;
+End;
+
+Procedure ActionToolOptions;
+Begin
+ PrStartTab := 4;
+ DoPropertiesDialog;
+End;
+
+Procedure ActionCustomFields;
+Begin
+ PrStartTab := 6;
+ DoPropertiesDialog;
+End;
+
+{ ====================================================================== }
+{   FENETRE : plusieurs projets ouverts                                  }
+{ ====================================================================== }
+
+Const
+ WIN_MAX = 8;
+
+Type
+ TWinDoc = Record
+  Snap : PSnap;
+  Name : String[30];
+  Sel  : Integer;
+  ScrY : Integer;
+  View : Integer;
+  Org  : TDate;
+  NPic : Integer;
+  Pics : Array[1..MAX_PICTURES] Of PPicture;
+ End;
+
+Var
+ WinDocs : Array[1..WIN_MAX] Of TWinDoc;
+ WinN    : Integer;
+ WinCur  : Integer;
+
+Function WinDocName(Const FN, Title: String): String;
+Var I, P: Integer; S: String;
+Begin
+ If FN = '' Then S := Title
+ Else Begin
+  P := 0;
+  For I := 1 To Length(FN) Do
+   If (FN[I] = '\') Or (FN[I] = '/') Or (FN[I] = ':') Then P := I;
+  S := Copy(FN, P + 1, Length(FN));
+ End;
+ For I := 1 To Length(S) Do If S[I] = '~' Then S[I] := '-';
+ If S = '' Then S := Tr('(sans titre)|(untitled)|(ohne Titel)');
+ WinDocName := S;
+End;
+
+Procedure WinRefreshMenu;
+Var K: Integer; S: String;
+Begin
+ If WinMenuIdx < 1 Then Exit;
+ Menus[WinMenuIdx].Count := 2;
+ AddMenuItem(WinMenuIdx, '-', '', True, 0);
+ For K := 1 To WinN Do Begin
+  If K = WinCur Then S := WinDocName(Project.FileName, Project.Title)
+  Else S := WinDocs[K].Name;
+  S := IntToStr(K) + ' ' + Copy(S, 1, 20);
+  If K = WinCur Then S := S + ' *';
+  AddMenuItem(WinMenuIdx, S, '', False, ACT_WIN_DOC1 + K - 1);
+ End;
+End;
+
+{ Met le projet courant en reserve dans l'emplacement K }
+Procedure WinStash(K: Integer);
+Var I: Integer;
+Begin
+ WinDocs[K].Snap := SnapTake;
+ WinDocs[K].Name := Copy(WinDocName(Project.FileName, Project.Title), 1, 30);
+ WinDocs[K].Sel := CurTaskIdx;
+ WinDocs[K].ScrY := GridScrollY;
+ WinDocs[K].View := CurView;
+ WinDocs[K].Org := GanttOriginDt;
+ For I := 1 To MAX_PICTURES Do Begin
+  WinDocs[K].Pics[I] := Pictures[I];
+  Pictures[I] := Nil;
+ End;
+ WinDocs[K].NPic := PicCount;
+ PicCount := 0;
+End;
+
+{ Rend le projet de l'emplacement K actif (le projet courant est perdu) }
+Procedure WinLoad(K: Integer);
+Var I: Integer;
+Begin
+ If WinDocs[K].Snap = Nil Then Exit;
+ SnapRestore(WinDocs[K].Snap, True);
+ WinDocs[K].Snap := Nil;
+ For I := 1 To MAX_PICTURES Do Begin
+  Pictures[I] := WinDocs[K].Pics[I];
+  WinDocs[K].Pics[I] := Nil;
+ End;
+ PicCount := WinDocs[K].NPic;
+ GridScrollY := WinDocs[K].ScrY;
+ CurView := WinDocs[K].View;
+ GanttOriginDt := WinDocs[K].Org;
+ UndoReset;
+ CPMRecompute;
+ NeedFullRedraw := True;
+End;
+
+Procedure WinSwitch(K: Integer);
+Begin
+ If (K < 1) Or (K > WinN) Or (K = WinCur) Then Exit;
+ If WinDocs[K].Snap = Nil Then Exit;
+ UndoSkip := True;
+ WinStash(WinCur);
+ WinLoad(K);
+ WinCur := K;
+ WinRefreshMenu;
+ StatusMsg := Tr('Fenetre|Window|Fenster') + ' ' + IntToStr(K);
+ NeedStatRedraw := True;
+End;
+
+Procedure ActionWinNew;
+Begin
+ UndoSkip := True;
+ If WinN >= WIN_MAX Then Begin
+  MessageBox(Tr('Fenetre|Window|Fenster'),
+             Tr('Nombre maximum de fenetres atteint.|Maximum number of ' +
+             'windows reached.|Maximale Fensterzahl erreicht.'));
+  Exit;
+ End;
+ WinStash(WinCur);
+ Inc(WinN);
+ WinCur := WinN;
+ WinDocs[WinCur].Snap := Nil;
+ ActionNew;
+ WinRefreshMenu;
+ StatusMsg := Tr('Nouvelle fenetre|New window|Neues Fenster') + ' ' +
+              IntToStr(WinCur);
+ NeedStatRedraw := True;
+End;
+
+{ Ferme la fenetre courante (sans demander) }
+Procedure WinCloseCurrent;
+Var I, T: Integer;
+Begin
+ UndoSkip := True;
+ If WinN <= 1 Then Begin
+  ActionNew;
+  Exit;
+ End;
+ FreeProject;
+ FreePictures;
+ For I := WinCur To WinN - 1 Do WinDocs[I] := WinDocs[I + 1];
+ FillChar(WinDocs[WinN], SizeOf(TWinDoc), 0);
+ Dec(WinN);
+ T := WinCur - 1;
+ If T < 1 Then T := 1;
+ WinCur := T;
+ WinLoad(T);
+ WinRefreshMenu;
+End;
+
+{ Fenetre > Reorganiser : retablit la disposition par defaut }
+Procedure ActionWinArrange;
+Begin
+ UndoSkip := True;
+ SplitX := 280;
+ DayPx := 6;
+ GridScrollX := 0;
+ GridScrollY := 0;
+ CurView := VIEW_GANTT;
+ If Project.StartDate > 0 Then GanttOriginDt := Project.StartDate - 3;
+ CurTaskIdx := 1;
+ NeedFullRedraw := True;
+ StatusMsg := Tr('Disposition par defaut retablie|Default layout restored|' +
+                 'Standardlayout wiederhergestellt');
+ NeedStatRedraw := True;
+End;
+
+{ Question Enregistrer / Ne pas enregistrer / Annuler : 1, 2 ou 0 }
+Function AskSave3(Const Title, Msg: String): Integer;
+Var X1, Y1, X2, Y2, X, Id: Integer; K: Char; Done: Boolean; Res: Integer;
+Begin
+ X1 := 110; Y1 := 170; X2 := 530; Y2 := 290;
+ HideMouse;
+ DlgFrame(X1, Y1, X2, Y2, Title);
+ DlgLabel(X1 + 14, Y1 + 34, Msg);
+ CosBtnN := 0; X := X1 + 14;
+ CosBtnAdd(X, Y2 - 34, 1, Tr('Enregistrer|Save|Speichern|Guardar|Salva'));
+ CosBtnAdd(X, Y2 - 34, 2, Tr('Ne pas enregistrer|Do not save|' +
+           'Nicht speichern|No guardar|Non salvare'));
+ CosBtnAdd(X, Y2 - 34, 3, Tr('Annuler|Cancel|Abbrechen|Cancelar|Annulla'));
+ ShowMouse;
+ Done := False; Res := 0;
+ Repeat
+  UpdateMouse;
+  If KeyPressed Then Begin
+   K := UpCase(ReadKey);
+   If K = #0 Then ReadKey
+   Else If (K = #13) Or (K = 'O') Or (K = 'Y') Or (K = 'J') Or (K = 'S') Then
+    Begin Res := 1; Done := True; End
+   Else If K = 'N' Then Begin Res := 2; Done := True; End
+   Else If K = #27 Then Done := True;
+  End;
+  If LeftPressed Then Begin
+   Id := CosBtnAt(Mouse.X, Mouse.Y);
+   If Id > 0 Then Begin
+    If Id = 3 Then Res := 0 Else Res := Id;
+    Done := True;
+   End;
+  End;
+  Delay(10);
+ Until Done;
+ NeedFullRedraw := True;
+ AskSave3 := Res;
+End;
+
+{ Fichier > Fermer : propose d'enregistrer puis ferme le projet }
+Procedure ActionClose;
+Var R: Integer;
+Begin
+ UndoSkip := True;
+ If Project.Dirty Then Begin
+  R := AskSave3(Tr('Fermer|Close|Schliessen|Cerrar|Chiudi'),
+        Tr('Enregistrer les modifications du projet ?|Save the changes ' +
+           'to the project?|Aenderungen speichern?|Guardar los cambios?|' +
+           'Salvare le modifiche?'));
+  If R = 0 Then Exit;
+  If R = 1 Then Begin
+   ActionSave;
+   If Project.Dirty Then Exit;
+  End;
+ End;
+ WinCloseCurrent;
+ StatusMsg := Tr('Projet ferme|Project closed|Projekt geschlossen|' +
+                 'Proyecto cerrado|Progetto chiuso');
+ NeedStatRedraw := True;
 End;
 
 Procedure DoAction(A: Integer);
@@ -13328,6 +14930,25 @@ Begin
   ACT_VIEW_CAL:   ActionView(VIEW_CALENDAR);
   ACT_PROJ_INFO:  ActionProjInfo;
   ACT_PROPS:      DoPropertiesDialog;
+  ACT_UNDO:       ActionUndo;
+  ACT_INS_RES:    ActionInsResource;
+  ACT_INS_NOTE:   ActionInsNote;
+  ACT_INS_COL:    DoColumnsDialog;
+  ACT_FMT_FONT:   ActionFmtFont;
+  ACT_FMT_BAR:    ActionFmtBar;
+  ACT_FMT_TS:     ActionFmtTs;
+  ACT_FMT_GRID:   ActionFmtGrid;
+  ACT_FMT_LAYOUT: ActionFmtLayout;
+  ACT_TOOL_OPT:   ActionToolOptions;
+  ACT_TOOL_RES:   ActionResourceSheet;
+  ACT_PROJ_CAL:   DoCalendarDialog;
+  ACT_PROJ_STAT:  ActionProjStats;
+  ACT_PROJ_FIELD: ActionCustomFields;
+  ACT_WIN_NEW:    ActionWinNew;
+  ACT_WIN_ARR:    ActionWinArrange;
+  ACT_WIN_DOC1..ACT_WIN_DOC8: WinSwitch(A - ACT_WIN_DOC1 + 1);
+  ACT_REDO:       ActionRedo;
+  ACT_CLOSE:      ActionClose;
   ACT_TASKINFO:   ActionTaskInfo;
   ACT_RES_SHEET:  ActionResourceSheet;
   ACT_TOOL_BASE:  ActionSaveBaseline;
@@ -13336,12 +14957,18 @@ Begin
   ACT_INS_PIC:    ActionInsertPicture;
   ACT_PRINT:      ActionPrintEx;
   ACT_REPORTS:    ActionReports;
-  ACT_RPT_SUM:    Begin GenReportSummary;     DoReportPreview; NeedFullRedraw := True; End;
-  ACT_RPT_TASKS:  Begin GenReportTasks;       DoReportPreview; NeedFullRedraw := True; End;
-  ACT_RPT_CRIT:   Begin GenReportCritical;    DoReportPreview; NeedFullRedraw := True; End;
-  ACT_RPT_RES:    Begin GenReportResources;   DoReportPreview; NeedFullRedraw := True; End;
-  ACT_RPT_COST:   Begin GenReportCosts;       DoReportPreview; NeedFullRedraw := True; End;
-  ACT_RPT_MS:     Begin GenReportMilestones;  DoReportPreview; NeedFullRedraw := True; End;
+  ACT_RPT_SUM:    Begin GenReportSummary;     DoReportPreview;
+    NeedFullRedraw := True; End;
+  ACT_RPT_TASKS:  Begin GenReportTasks;       DoReportPreview;
+    NeedFullRedraw := True; End;
+  ACT_RPT_CRIT:   Begin GenReportCritical;    DoReportPreview;
+    NeedFullRedraw := True; End;
+  ACT_RPT_RES:    Begin GenReportResources;   DoReportPreview;
+    NeedFullRedraw := True; End;
+  ACT_RPT_COST:   Begin GenReportCosts;       DoReportPreview;
+    NeedFullRedraw := True; End;
+  ACT_RPT_MS:     Begin GenReportMilestones;  DoReportPreview;
+    NeedFullRedraw := True; End;
   ACT_HELP_TOPIC: ActionAbout;
   ACT_HELP_TUTOR: ActionAbout;
   ACT_COS_EDIT:   DoCosWorkbench;
@@ -13399,14 +15026,16 @@ Var A: Integer;
 Begin
  If Not RibbonEntryEnabled(Index) Then Exit;
  A:=Menus[RibbonTab].Items[RibbonMenuItem(Index)].Action;
- RibbonKeyboard:=False;RibbonFocus:=0;MenuOpen:=0;NeedRibbonRedraw:=True;DoAction(A);
+ RibbonKeyboard:=False;RibbonFocus:=0;MenuOpen:=0;NeedRibbonRedraw:=True;
+   DoAction(A);
 End;
 Procedure RibbonMoveFocus(Direction: Integer);
 Var I: Integer;
 Begin
  I:=RibbonFocus;If (I=0) And (Direction<0) Then I:=RibbonItemCount+1;
  Repeat
-  Inc(I,Direction);If (I<1) Or (I>RibbonItemCount) Then Begin RibbonFocus:=0;Exit;End;
+  Inc(I,Direction);If (I<1) Or (I>RibbonItemCount) Then Begin RibbonFocus:=0;
+    Exit;End;
   If RibbonEntryEnabled(I) Then Begin RibbonFocus:=I;Exit;End;
  Until False;
 End;
@@ -13425,7 +15054,8 @@ Begin
  End;
  If (K=#0) And (K2=#68) Then Begin
   If EditMode Then CommitEdit;If ResViewEdit Then RVCommitEdit;
-  RibbonKeyboard:=Not RibbonKeyboard;RibbonFocus:=0;NeedRibbonRedraw:=True;HandleRibbonKey:=True;Exit;
+  RibbonKeyboard:=Not RibbonKeyboard;RibbonFocus:=0;NeedRibbonRedraw:=True;
+    HandleRibbonKey:=True;Exit;
  End;
  If Not RibbonKeyboard Then Exit;
  HandleRibbonKey:=True;Direction:=0;
@@ -13436,7 +15066,8 @@ Begin
  End Else Case K Of
   #9: RibbonMoveFocus(1);
   #27: If RibbonFocus>0 Then RibbonFocus:=0 Else RibbonKeyboard:=False;
-  #13,' ': If RibbonFocus=0 Then RibbonMoveFocus(1) Else ExecuteRibbonEntry(RibbonFocus);
+  #13,' ': If RibbonFocus=0 Then RibbonMoveFocus(1)
+    Else ExecuteRibbonEntry(RibbonFocus);
   Else Begin RibbonKeyboard:=False;RibbonFocus:=0;HandleRibbonKey:=False;End;
  End;
  If Direction<>0 Then Begin
@@ -13476,7 +15107,8 @@ Begin
       #72: Begin If ResViewEdit Then RVCommitEdit;
                  If ResViewSelRow > 1 Then Dec(ResViewSelRow); End;
       #80: Begin If ResViewEdit Then RVCommitEdit;
-                 If ResViewSelRow < Project.ResCount Then Inc(ResViewSelRow); End;
+                 If ResViewSelRow < Project.ResCount Then Inc(ResViewSelRow);
+                   End;
       #75: If ResViewEdit Then Begin
             If ResViewCaret > 0 Then Dec(ResViewCaret);
            End
@@ -13488,7 +15120,8 @@ Begin
       #71: If ResViewEdit Then ResViewCaret := 0;
       #79: If ResViewEdit Then ResViewCaret := Length(ResViewBuf);
       #83: If ResViewEdit Then Begin
-            If ResViewCaret < Length(ResViewBuf) Then Delete(ResViewBuf, ResViewCaret + 1, 1);
+            If ResViewCaret < Length(ResViewBuf) Then Delete(ResViewBuf,
+              ResViewCaret + 1, 1);
            End Else ActionRVDelete;
       #82: If Not ResViewEdit Then ActionRVNew;
       #107: ActionQuit;
@@ -13506,9 +15139,11 @@ Begin
     VIEW_CALENDAR:
      Case K2 Of
       #75: Begin Dec(CalMonth);
-                 If CalMonth < 1 Then Begin CalMonth := 12; Dec(CalYear); End; End;
+                 If CalMonth < 1 Then Begin CalMonth := 12; Dec(CalYear); End;
+                   End;
       #77: Begin Inc(CalMonth);
-                 If CalMonth > 12 Then Begin CalMonth := 1; Inc(CalYear); End; End;
+                 If CalMonth > 12 Then Begin CalMonth := 1; Inc(CalYear); End;
+                   End;
       #73: Dec(CalYear);
       #81: Inc(CalYear);
       #107: ActionQuit;
@@ -13518,6 +15153,8 @@ Begin
   End
   Else
    Case K Of
+    #26: DoAction(ACT_UNDO);
+    #25: DoAction(ACT_REDO);
     #3:  CtxDispatch(ACT_COPY);
     #24: CtxDispatch(ACT_CUT);
     #22: CtxDispatch(ACT_PASTE);
@@ -13536,12 +15173,14 @@ Begin
           If ResViewEdit Then RVCommitEdit;
           If ResViewCol < 5 Then Inc(ResViewCol) Else ResViewCol := 1;
          End;
-    #8:  If (CurView = VIEW_RESOURCE) And ResViewEdit And (ResViewCaret > 0) Then Begin
+    #8:  If (CurView = VIEW_RESOURCE) And ResViewEdit And (ResViewCaret > 0)
+      Then Begin
           Delete(ResViewBuf, ResViewCaret, 1); Dec(ResViewCaret);
          End;
    Else
     If (CurView = VIEW_RESOURCE) And (K >= ' ') Then Begin
-     If Not ResViewEdit Then Begin RVStartEdit; ResViewBuf := ''; ResViewCaret := 0; End;
+     If Not ResViewEdit Then Begin RVStartEdit; ResViewBuf := '';
+       ResViewCaret := 0; End;
      If Length(ResViewBuf) < 60 Then Begin
       Insert(K, ResViewBuf, ResViewCaret + 1); Inc(ResViewCaret);
      End;
@@ -13556,12 +15195,14 @@ Begin
    #72: Begin If CurTaskIdx > 1 Then Dec(CurTaskIdx); EnsureCurVisible;
               NeedGridRedraw := True; NeedGanttRedraw := True; End;
    #80: Begin If CurTaskIdx < Project.TaskCount Then Inc(CurTaskIdx);
-              EnsureCurVisible; NeedGridRedraw := True; NeedGanttRedraw := True; End;
+              EnsureCurVisible; NeedGridRedraw := True; NeedGanttRedraw := True;
+                End;
    #75: Begin If CurColIdx > 1 Then Begin Dec(CurColIdx);
               NeedGridRedraw := True; End; End;
    #77: Begin If CurColIdx < ColCount Then Begin Inc(CurColIdx);
               NeedGridRedraw := True; End; End;
-   #115: Begin If GanttOriginDt > 0 Then Begin Dec(GanttOriginDt); NeedGanttRedraw := True; End; End;
+   #115: Begin If GanttOriginDt > 0 Then Begin Dec(GanttOriginDt);
+     NeedGanttRedraw := True; End; End;
    #116: Begin Inc(GanttOriginDt); NeedGanttRedraw := True; End;
    #71: Begin CurTaskIdx := 1; GridScrollY := 0;
               NeedGridRedraw := True; NeedGanttRedraw := True; End;
@@ -13571,11 +15212,14 @@ Begin
               If CurTaskIdx < 1 Then CurTaskIdx := 1; EnsureCurVisible;
               NeedGridRedraw := True; NeedGanttRedraw := True; End;
    #81: Begin CurTaskIdx := CurTaskIdx + VisibleRowCount;
-              If CurTaskIdx > Project.TaskCount Then CurTaskIdx := Project.TaskCount;
-              EnsureCurVisible; NeedGridRedraw := True; NeedGanttRedraw := True; End;
+              If CurTaskIdx > Project.TaskCount
+                Then CurTaskIdx := Project.TaskCount;
+              EnsureCurVisible; NeedGridRedraw := True; NeedGanttRedraw := True;
+                End;
    #82: ActionInsTask;
    #83: ActionDeleteTaskFix;
-   #59: MessageBox('Aide', 'F2=editer, Tab=colonne, Inser/Del, +/-, Esc=quitter');
+   #59: MessageBox('Aide',
+     'F2=editer, Tab=colonne, Inser/Del, +/-, Esc=quitter');
    #60: BeginEdit(CurTaskIdx, CurColIdx);
    #63: ActionZoomFit;
    #107: ActionQuit;
@@ -13587,6 +15231,8 @@ Begin
  End
  Else
   Case K Of
+   #26: DoAction(ACT_UNDO);
+   #25: DoAction(ACT_REDO);
    #3:  ActionCopyTask;
    #24: ActionCutTask;
    #22: ActionPasteTask;
@@ -13627,7 +15273,8 @@ Begin
  If RibbonMode Then Begin
   RibbonKeyboard:=False;RibbonFocus:=0;NeedRibbonRedraw:=True;
   If (Mouse.Y>=MenuY1) And (Mouse.Y<=MenuY2) Then Begin
-   M:=MenuAtX(Mouse.X);If M>0 Then Begin RibbonTab:=M;RibbonHover:=0;MenuOpen:=0;End;Exit;
+   M:=MenuAtX(Mouse.X);If M>0 Then Begin RibbonTab:=M;RibbonHover:=0;
+     MenuOpen:=0;End;Exit;
   End;
   If (Mouse.Y>=ToolY1) And (Mouse.Y<=ToolY2) Then Begin
    I:=RibbonHitAt(Mouse.X,Mouse.Y);If I>0 Then ExecuteRibbonEntry(I);Exit;
@@ -13645,7 +15292,8 @@ Begin
  End;
  If MenuOpen > 0 Then Begin
   ComputeDropLayout(MenuOpen);
-  If InRect(Mouse.X, Mouse.Y, DropX, DropY, DropX + DropW, DropY + DropH) Then Begin
+  If InRect(Mouse.X, Mouse.Y, DropX, DropY, DropX + DropW, DropY + DropH) Then
+    Begin
    Idx := DropItemAtY(MenuOpen, Mouse.Y);
    If (Idx > 0) And (Not Menus[MenuOpen].Items[Idx].IsSep) Then Begin
     A := Menus[MenuOpen].Items[Idx].Action;
@@ -13666,7 +15314,8 @@ Begin
   If (Mouse.Y >= WorkY1) And (Mouse.Y <= WorkY2) Then RVMouseClick;
   Exit;
  End;
- If InRect(Mouse.X, Mouse.Y, SplitX, WorkY1, SplitX + SPLIT_W - 1, WorkY2) Then Begin
+ If InRect(Mouse.X, Mouse.Y, SplitX, WorkY1, SplitX + SPLIT_W - 1, WorkY2) Then
+   Begin
   DraggingSplit := True;
   Exit;
  End;
@@ -13699,7 +15348,8 @@ Begin
   End;
   Exit;
  End;
- If InRect(Mouse.X, Mouse.Y, GanttX1, GanttBodyY1, GanttX2, GanttBodyY2) Then Begin
+ If InRect(Mouse.X, Mouse.Y, GanttX1, GanttBodyY1, GanttX2, GanttBodyY2) Then
+   Begin
   Y := Mouse.Y - GanttBodyY1;
   Idx := GridScrollY + (Y Div ROW_H) + 1;
   If (Idx >= 1) And (Idx <= Project.TaskCount) Then Begin
@@ -13795,7 +15445,8 @@ Begin
   NeedDropRedraw := False;
   Exit;
  End;
- If NeedRibbonRedraw Then Begin DrawMenuBar;DrawRibbon;NeedRibbonRedraw:=False;End;
+ If NeedRibbonRedraw Then Begin DrawMenuBar;DrawRibbon;NeedRibbonRedraw:=False;
+   End;
  If NeedMenuRedraw Then Begin DrawMenuBar; NeedMenuRedraw := False; End;
  Case CurView Of
   VIEW_GANTT: Begin
@@ -13835,6 +15486,7 @@ Begin
   Inc(TickCount);
   UpdateMouse;
   UpdateHovers;
+  If LeftPressed Or RightPressed Or KeyPressed Then UndoBegin;
   If DraggingSplit Then Begin
    If LeftDown Then Begin
     NewSplit := Mouse.X;
@@ -13880,6 +15532,7 @@ Begin
    EditTickSave := TickCount;
    NeedGridRedraw := True;
   End;
+  UndoEnd;
   Redraw;
  Until Quitting;
 End;
@@ -13925,6 +15578,9 @@ Begin
  ResViewSelRow := 1; ResViewCol := 1; ResViewScrollY := 0;
  ResViewEdit := False; ResViewBuf := ''; ResViewCaret := 0;
  CalMonth := 1; CalYear := 2025;
+ FmtDefaults;
+ WinN := 1; WinCur := 1;
+ FillChar(WinDocs, SizeOf(WinDocs), 0);
 End;
 Function CommandLineHelpRequested: Boolean;
 Var I,J: Integer;Arg: String;
@@ -13932,28 +15588,43 @@ Begin
  CommandLineHelpRequested:=False;
  For I:=1 To ParamCount Do Begin
   Arg:=ParamStr(I);For J:=1 To Length(Arg) Do Arg[J]:=UpCase(Arg[J]);
-  If (Arg='/?') Or (Arg='-H') Or (Arg='--HELP') Then Begin CommandLineHelpRequested:=True;Exit;End;
+  If (Arg='/?') Or (Arg='-H') Or (Arg='--HELP') Then
+    Begin CommandLineHelpRequested:=True;Exit;End;
  End;
 End;
 Procedure ShowCommandLineHelp;
 Var HelpOutput: Text;
 Begin
  Assign(HelpOutput,'');Rewrite(HelpOutput);
- WriteLn(HelpOutput,'Davidson Project - Gestion graphique de projets en Pascal.');
- WriteLn(HelpOutput,'Utilisation : PROJECT [/CLASSICMENU | /RUBANMENU] [fichier] [/?]');
+ WriteLn(HelpOutput,
+   'Davidson Project - Gestion graphique de projets en Pascal.');
+ WriteLn(HelpOutput,
+   'Utilisation : PROJECT [/CLASSICMENU | /RUBANMENU] [fichier] [/?]');
  WriteLn(HelpOutput);
- WriteLn(HelpOutput,'  /CLASSICMENU  Menus classiques, style Project 2003 (par defaut).');
- WriteLn(HelpOutput,'  /RUBANMENU    Onglets avec icones, style Project 2007 et suivants.');
- WriteLn(HelpOutput,'               La barre d''outils est masquee ; ses commandes figurent dans les onglets.');
- WriteLn(HelpOutput,'  /?           Affiche cette aide et quitte sans ouvrir de fenetre.');
+ WriteLn(HelpOutput,
+   '  /CLASSICMENU  Menus classiques, style Project 2003 (par defaut).');
+ WriteLn(HelpOutput,
+   '  /RUBANMENU    Onglets avec icones, style Project 2007 et suivants.');
+ WriteLn(HelpOutput,
+   '               La barre d''outils est masquee ; ses commandes figurent ' +
+   'dans les onglets.');
+ WriteLn(HelpOutput,
+   '  /?           Affiche cette aide et quitte sans ouvrir de fenetre.');
  WriteLn(HelpOutput,'  -h, --help   Affichent egalement cette aide.');
- WriteLn(HelpOutput,'  fichier      Projet .MPX, .XML, .CSV, .MPP, .MPT, .MPD ou .PPM a ouvrir.');
+ WriteLn(HelpOutput,
+   '  fichier      Projet .MPX, .XML, .CSV, .MPP, .MPT, .MPD ou .PPM a ' +
+   'ouvrir.');
  WriteLn(HelpOutput);
- WriteLn(HelpOutput,'Options insensibles a la casse ; le dernier mode specifie est utilise.');
+ WriteLn(HelpOutput,
+   'Options insensibles a la casse ; le dernier mode specifie est utilise.');
  WriteLn(HelpOutput,'Le fichier peut apparaitre avant ou apres les options.');
- WriteLn(HelpOutput,'Exemple : PROJECT /RUBANMENU "C:\Documents\Mon projet.mpx"');
- WriteLn(HelpOutput,'Ruban : souris, F10 ou Alt+lettre, fleches, Tab/Maj+Tab, Entree et Echap.');
- WriteLn(HelpOutput,'Alt+F Fichier, Alt+E Accueil, Alt+A Affichage, Alt+I Insertion, Alt+O Format,');
+ WriteLn(HelpOutput,
+   'Exemple : PROJECT /RUBANMENU "C:\Documents\Mon projet.mpx"');
+ WriteLn(HelpOutput,
+   'Ruban : souris, F10 ou Alt+lettre, fleches, Tab/Maj+Tab, Entree et Echap.');
+ WriteLn(HelpOutput,
+   'Alt+F Fichier, Alt+E Accueil, Alt+A Affichage, Alt+I Insertion, Alt+O ' +
+   'Format,');
  WriteLn(HelpOutput,'Alt+T Outils, Alt+P Projet, Alt+N Fenetre, Alt+H Aide.');
  WriteLn(HelpOutput,'Alt+C COSMIC : mesure fonctionnelle (CFP, UFP IFPUG).');
  Close(HelpOutput);
@@ -14010,7 +15681,8 @@ Var
   DrawWavingTitle;
   SetColor(CLR_DGRAY);
   Tw := TextWidth('Gestion de projets - La route vers le succes');
-  OutTextXY((SCREEN_W - Tw) Div 2, 232, 'Gestion de projets - La route vers le succes');
+  OutTextXY((SCREEN_W - Tw) Div 2, 232,
+    'Gestion de projets - La route vers le succes');
   Tw := TextWidth('Que souhaitez-vous faire ?');
   SetColor(CLR_BLACK);
   OutTextXY((SCREEN_W - Tw) Div 2, 258, 'Que souhaitez-vous faire ?');
@@ -14026,9 +15698,11 @@ Var
    OutTextXY((BtnX1 + BtnX2 - Tw) Div 2, Y + (BtnH - 8) Div 2, BtnTxt[N]);
   End;
   SetColor(CLR_DGRAY);
-  Tw := TextWidth('Fleches/Entree ou 1-2-3 pour choisir   -   Echap : nouveau projet');
+  Tw := TextWidth('Fleches/Entree ou 1-2-3 pour choisir   -   Echap : ' +
+    'nouveau projet');
   OutTextXY((SCREEN_W - Tw) Div 2, SCREEN_H - 24,
-            'Fleches/Entree ou 1-2-3 pour choisir   -   Echap : nouveau projet');
+            'Fleches/Entree ou 1-2-3 pour choisir   -   Echap : nouveau ' +
+              'projet');
   ShowMouse;
  End;
 
@@ -14055,7 +15729,8 @@ Begin
   End;
   If LeftPressed Then Begin
    For I := 1 To 3 Do
-    If InRect(Mouse.X, Mouse.Y, BtnX1, BtnTop(I), BtnX2, BtnTop(I) + BtnH) Then Res := I;
+    If InRect(Mouse.X, Mouse.Y, BtnX1, BtnTop(I), BtnX2, BtnTop(I) + BtnH)
+      Then Res := I;
    While LeftPressed Do UpdateMouse;
   End;
   If Res = 3 Then Begin
@@ -14077,8 +15752,10 @@ End;
 Procedure ParseCommandLine;
 Var I,J: Integer;Arg,U: String;
 Begin
- RibbonMode:=False;RibbonTab:=2;RibbonFocus:=0;RibbonHover:=0;RibbonKeyboard:=False;
- RibbonInk:=-1;CommandLineFile:='';TOOL_H:=CLASSIC_TOOL_H;NeedRibbonRedraw:=False;
+ RibbonMode:=False;RibbonTab:=2;RibbonFocus:=0;RibbonHover:=0;
+   RibbonKeyboard:=False;
+ RibbonInk:=-1;CommandLineFile:='';TOOL_H:=CLASSIC_TOOL_H;
+   NeedRibbonRedraw:=False;
  For I:=1 To ParamCount Do Begin
   Arg:=ParamStr(I);U:=Arg;For J:=1 To Length(U) Do U[J]:=UpCase(U[J]);
   If U='/CLASSICMENU' Then RibbonMode:=False
@@ -14101,6 +15778,7 @@ BEGIN
  PrSessionStart := NowMinutes;
  InitColumns;
  InitMenus;
+ WinRefreshMenu;
  LayoutMenus;
  InitTools;
  InitProject;
@@ -14111,7 +15789,8 @@ BEGIN
   End;
  End Else SampleProject;
  If CommandLineFile<>'' Then Begin
-  If LoadProjectByExt(CommandLineFile) Then StatusMsg:='Charge : '+CommandLineFile
+  If LoadProjectByExt(CommandLineFile)
+    Then StatusMsg:='Charge : '+CommandLineFile
   Else MessageBox('Ouvrir','Impossible de charger : '+CommandLineFile);
  End;
  GanttOriginDt := Project.StartDate - 3;
